@@ -139,6 +139,8 @@ code{background:var(--pend-bg);border:1px solid var(--pend-line);border-radius:6
 .findings li.warn{color:var(--warn)}
 dialog{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:14px;max-width:92vw;padding:8px}
 dialog img{max-width:88vw;max-height:82vh;display:block;border-radius:8px}
+dialog#zoom img{max-height:74vh}
+.zoombar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px 4px 4px}
 dialog#rulealarm{max-width:min(720px,94vw);padding:0;border:2px solid var(--accent);
  box-shadow:0 18px 60px rgba(12,34,68,.3)}
 .rulebody{padding:18px 20px 16px}
@@ -551,7 +553,12 @@ def review_page():
 <div class="callout warn" id="lockhint" style="display:none"></div>
 <div id="deliver-result"></div></div>
 </div>
-<dialog id="zoom" onclick="this.close()"><img id="zoomimg" alt=""></dialog>
+<dialog id="zoom" onclick="this.close()"><img id="zoomimg" alt="">
+<div class="zoombar" onclick="event.stopPropagation()">
+<button class="btn ok" onclick="zoomAct('approved')">{i18n.t('rv.js.approve')}</button>
+<button class="btn no" onclick="zoomAct('rejected')">{i18n.t('rv.js.reject')}</button>
+<button class="btn" onclick="zoomAct('redo')">{i18n.t('rv.js.redo')}</button>
+</div></dialog>
 """ + _modal() + _rule_alarm("rv.js") + _provider_alarm() + _JS_UTIL + _flow_js("visual", "review") + _inject("rv.js") + _provider_inject() + _RULE_JS + """
 <script>
 let state=null, filter="working", cfilter="all", lastState="", styleOpen=false, styleConcept=null, seenBefore=null, sel=new Set();
@@ -728,7 +735,7 @@ function draw(){
       ? `<video controls preload="metadata" poster="${src("review/thumbs/"+p.path.replace(/\\.\\w+$/,".video.png"))}"
            src="${src("out/"+p.path)}"></video>`
       : `<img loading="lazy" src="${src("review/thumbs/"+p.path)}"
-           onclick="zoom('${src("out/"+p.path)}')" alt="${p.id}">`;
+           onclick="zoom('${src("out/"+p.path)}','${p.id}')" alt="${p.id}">`;
     const busy=isBusy(p);
     const since=p.decided_at?` · ${new Date(p.decided_at).toLocaleString()}`:"";
     const wrap=`<div class="media">${media}`+(busy
@@ -757,9 +764,13 @@ function draw(){
       </div></div>`;
   }).join("");
 }
-function zoom(u){const i=document.getElementById("zoomimg");
+let zoomId=null;
+function zoom(u,id){const i=document.getElementById("zoomimg");
   i.onerror=()=>{document.getElementById("zoom").close();notify(T.zoomfail);};
-  i.src=u;document.getElementById("zoom").showModal();}
+  zoomId=id;i.src=u;document.getElementById("zoom").showModal();}
+function zoomAct(status){document.getElementById("zoom").close();
+  const id=zoomId;zoomId=null;
+  if(status==="redo")regen(id);else decide(id,status);}
 async function decide(id,status){
   const {ok}=await pj("/decision",{method:"POST",body:JSON.stringify({id,status})});
   if(!ok){await tell(T.failed);return;}
@@ -859,7 +870,12 @@ def assets_page():
 <div class="callout warn" id="gate" style="display:none"></div>
 <div id="next-result"></div></div>
 </div>
-<dialog id="zoom" onclick="this.close()"><img id="zoomimg" alt=""></dialog>
+<dialog id="zoom" onclick="this.close()"><img id="zoomimg" alt="">
+<div class="zoombar" onclick="event.stopPropagation()">
+<button class="btn ok" onclick="zoomAct('approved')">{i18n.t('as.js.approve')}</button>
+<button class="btn no" onclick="zoomAct('rejected')">{i18n.t('as.js.reject')}</button>
+<button class="btn" onclick="zoomAct('redo')">{i18n.t('as.js.redo')}</button>
+</div></dialog>
 """ + _modal() + _rule_alarm("as.js") + _provider_alarm() + _JS_UTIL + _flow_js("visual", "assets") + _inject("as.js") + _provider_inject() + _RULE_JS + """
 <script>
 let state=null, filter="working", lastState="", seenBefore=null;
@@ -945,7 +961,7 @@ function draw(){
     const src="/img?path="+encodeURIComponent(a.path)+(v?"&v="+v:"");
     const media=isVid
       ? `<video controls preload="metadata" src="${src}"></video>`
-      : `<img loading="lazy" src="${src}" onclick="zoom('${src}')" alt="${esc(a.file)}">`;
+      : `<img loading="lazy" src="${src}" onclick="zoom('${src}','${esc(a.path)}')" alt="${esc(a.file)}">`;
     const busy=isBusy(a);
     const since=a.decided_at?` · ${new Date(a.decided_at).toLocaleString()}`:"";
     const wrap=`<div class="media">${media}`+(busy
@@ -971,9 +987,13 @@ function draw(){
       </div></div>`;
   }).join("");
 }
-function zoom(u){const i=document.getElementById("zoomimg");
+let zoomId=null;
+function zoom(u,id){const i=document.getElementById("zoomimg");
   i.onerror=()=>{document.getElementById("zoom").close();notify(T.zoomfail);};
-  i.src=u;document.getElementById("zoom").showModal();}
+  zoomId=id;i.src=u;document.getElementById("zoom").showModal();}
+function zoomAct(status){document.getElementById("zoom").close();
+  const id=zoomId;zoomId=null;
+  if(status==="redo")regen(id);else decide(id,status);}
 async function decide(path,status){
   const {ok,j}=await pj("/decision",{method:"POST",body:JSON.stringify({path,status})});
   if(!ok){await tell(j.error||T.failed);return;}

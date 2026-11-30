@@ -312,7 +312,7 @@ _REV_T = {
     "kind.primary_text": "Primary text", "kind.link_description": "Link description",
     "kind.cta": "CTA button", "kind.hook": "Hook", "kind.kicker": "Kicker",
     "kind.program": "Program line",
-    "approve": "Approve", "reject": "Reject", "redo": "Redo",
+    "approve": "Approve", "reject": "Reject", "redo": "Adjust",
     "edit": "Edit", "edit.title": "Edit this text by hand — Approve saves your version",
     "editcancel": "Cancel", "edited": "edited",
     "edit.hint": "Editing by hand — Approve saves your text.",
