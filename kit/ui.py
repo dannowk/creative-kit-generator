@@ -568,6 +568,7 @@ const LBL={all:T["lbl.all"],working:T["lbl.working"],approved:T["lbl.approved"],
 const SING={pending:T["sing.pending"],approved:T["sing.approved"],rejected:T["sing.rejected"],redo:T["sing.redo"],blocked:T["sing.blocked"]};
 const fmsg=f=>f.message;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const jsq=s=>{const b=String.fromCharCode(92);return esc(String(s==null?"":s).split(b).join(b+b).split("'").join(b+"'"));};
 const fill=(s,o)=>s.replace(/\\{(\\w+)\\}/g,(m,k)=>(k in o?o[k]:m));
 async function load(){applyState(await (await fetch("/state")).json());}
 function applyState(s){
@@ -586,7 +587,7 @@ function applyState(s){
   const concepts=(state.concepts&&state.concepts.length?state.concepts:Object.keys(cc));
   document.getElementById("cfilters").innerHTML =
     `<button class="${cfilter==='all'?'on':''}" onclick="setConcept('all')">${fill(T.allconcepts,{n:state.pieces.length})}</button>`+
-    concepts.map(k=>`<button class="${cfilter===k?'on':''}" onclick="setConcept('${k}')">${k} (${cc[k]||0})</button>`).join("");
+    concepts.map(k=>`<button class="${cfilter===k?'on':''}" onclick="setConcept('${jsq(k)}')">${esc(k)} (${cc[k]||0})</button>`).join("");
   document.getElementById("deliver-summary").innerHTML = fill(T["deliver.summary"],
     {approved:c("approved"),regen:c("rejected")+c("redo")});
   document.getElementById("opendelivery").style.display = delivered>0 ? "" : "none";
@@ -1115,6 +1116,7 @@ def onboard_page():
 <script>
 let S=null, INT=null;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const jsq=s=>{const b=String.fromCharCode(92);return esc(String(s==null?"":s).split(b).join(b+b).split("'").join(b+"'"));};
 const fmt=n=>n>1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
 const fill=(s,o)=>s.replace(/\\{(\\w+)\\}/g,(m,k)=>(k in o?o[k]:m));
 async function load(){
@@ -1145,7 +1147,7 @@ async function load(){
         <span class="tag ${s.ok?"approved":(s.required?"blocked":"")}"><span class="dot"></span>${s.ok?T.tagok:(s.required?T.tagmissing:T.tagoptional)}</span></div>
       <p class="hint">${s.hint}</p>
       <ul class="files">${s.files.map(f=>`<li><span>${esc(f.name)}</span><span class="row"><span class="meta">${fmt(f.size)}</span>
-        <button class="btn docremove" title="${T["docs.remove"]}" onclick="removeSlotFile('${k}','${esc(f.name)}')">✕</button></span></li>`).join("")||`<li><span class="meta">${T.empty}</span></li>`}</ul>
+        <button class="btn docremove" title="${T["docs.remove"]}" onclick="removeSlotFile('${k}','${jsq(f.name)}')">✕</button></span></li>`).join("")||`<li><span class="meta">${T.empty}</span></li>`}</ul>
       <div class="row"><label class="btn">${T.add}<input type="file" ${s.multiple?"multiple":""}
         accept="${s.ext.join(",")}" hidden onchange="upload('${k}',this.files)"></label>
       <span class="meta">${T.drag}</span></div>
@@ -1168,7 +1170,7 @@ async function load(){
   document.getElementById("docscount").textContent = docs.length?fill(T["docs.count"],{n:docs.length}):"";
   document.getElementById("docslist").innerHTML = docs.length
     ? docs.map(f=>`<li><span>${esc(f.name)}</span><span class="row"><span class="meta">${fmt(f.size)}</span>
-        <button class="btn docremove" title="${T["docs.remove"]}" onclick="removeDoc('${esc(f.name)}')">✕</button></span></li>`).join("")
+        <button class="btn docremove" title="${T["docs.remove"]}" onclick="removeDoc('${jsq(f.name)}')">✕</button></span></li>`).join("")
     : `<li><span class="meta">${T["docs.empty"]}</span></li>`;
   syncProvider();
 }
@@ -1506,6 +1508,8 @@ class Handler(BaseHTTPRequestHandler):
             from .brand import rgb_hex, font_dirs
             import glob as _glob
             concept = parse_qs(url.query).get("concept", [""])[0]
+            if not campaign.safe_concept(concept):
+                return self._send(400, {"error": i18n.t("rv.err.concept", concept=concept)})
             camp = campaign.load_campaign(self.root)
             brand = campaign.brand_for(camp)
             palette = {r: rgb_hex(brand.palette[r])

@@ -103,7 +103,10 @@ def relocate(inbox, parent, name):
     (name/parent/inside/exists) the server turns into a readable message.
     """
     name = (name or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._()-]*", name):
+    if (not name or name.startswith(".") or ".." in name
+            or any(c in name for c in '/\\<>:"|?*')
+            or any(ord(c) < 32 for c in name)
+            or name[-1] in ". "):
         raise ValueError("name")
     parent = os.path.abspath(os.path.expanduser((parent or "").strip()))
     inbox = os.path.abspath(inbox)

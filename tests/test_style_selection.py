@@ -85,6 +85,14 @@ class Relocate(unittest.TestCase):
                 onboard.relocate(self.inbox, self.base, name)
             self.assertEqual(str(c.exception), "name")
 
+    def test_human_readable_names(self):
+        from kit import onboard
+        for name in ("Called to Care, Phase 2", "You're Ready", "Chamado ao Cuidado", "a(b) c"):
+            new = onboard.relocate(self.inbox, self.base, name)
+            self.assertEqual(new, os.path.join(self.base, name))
+            self.assertTrue(os.path.isfile(os.path.join(new, "briefing.md")))
+            onboard.relocate(new, self.base, "my-campaign")
+
     def test_missing_parent(self):
         from kit import onboard
         with self.assertRaises(ValueError) as c:

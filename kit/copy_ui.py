@@ -188,6 +188,7 @@ def wizard_page():
 let S=null,pickSlot="examples";
 const fill=(s,o)=>s.replace(/\\{(\\w+)\\}/g,(m,k)=>(k in o?o[k]:m));
 const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const jsq=s=>{const b=String.fromCharCode(92);return esc(String(s==null?"":s).split(b).join(b+b).split("'").join(b+"'"));};
 const TEXT_EXT=/\\.(md|markdown|txt|csv|json|rtf)$/i;
 const fmtSize=n=>n<1024?n+" B":n<1048576?(n/1024).toFixed(0)+" KB":(n/1048576).toFixed(1)+" MB";
 async function load(){
@@ -214,7 +215,7 @@ async function load(){
   document.getElementById("attachwrap").style.display=atts.length?"":"none";
   document.getElementById("chips").innerHTML=atts.map(a=>
     `<span class="chip">${esc(a.name)} <span class="sz">${fmtSize(a.size)}</span>`+
-    `<button title="Remove" onclick="detach('${esc(a.name)}')">×</button></span>`).join("");
+    `<button title="Remove" onclick="detach('${jsq(a.name)}')">×</button></span>`).join("");
   document.getElementById("agentline").value=fill(T.agentline,{folder:S.folder});
   document.getElementById("copynote").textContent=S.has_copy?T.hascopy:T.nocopy;
 }
@@ -437,6 +438,7 @@ const KIND={};for(const k of ["headline","description","primary_text","link_desc
 const PLAT={google:T["pl.google"],meta:T["pl.meta"],both:T["pl.both"]};
 const platLbl=r=>r.destination==="ppc"?(PLAT[r.platform||"both"]||T["pl.both"]):T["pl.overlay"];
 const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const jsq=s=>{const b=String.fromCharCode(92);return esc(String(s==null?"":s).split(b).join(b+b).split("'").join(b+"'"));};
 const fill=(s,o)=>s.replace(/\\{(\\w+)\\}/g,(m,k)=>(k in o?o[k]:m));
 async function load(){applyState(await (await fetch("/state")).json());}
 function applyState(s){
@@ -497,7 +499,7 @@ function applyState(s){
   const concepts=(s.concepts&&s.concepts.length?s.concepts:Object.keys(cc));
   document.getElementById("cfilters").innerHTML=
     `<button class="${cf==='all'?'on':''}" onclick="setConcept('all')">${fill(T.allconcepts,{n:s.rows.length})}</button>`+
-    concepts.map(k=>`<button class="${cf===k?'on':''}" onclick="setConcept('${esc(k)}')">${esc(k)} (${cc[k]||0})</button>`).join("");
+    concepts.map(k=>`<button class="${cf===k?'on':''}" onclick="setConcept('${jsq(k)}')">${esc(k)} (${cc[k]||0})</button>`).join("");
   const pc2={};for(const r of s.rows){const p=(r.program||"").trim();if(p)pc2[p]=(pc2[p]||0)+1;}
   const progs=Object.keys(pc2).sort();
   const prow=document.getElementById("prow");
@@ -505,7 +507,7 @@ function applyState(s){
     prow.style.display="";
     document.getElementById("prfilters").innerHTML=
       `<button class="${prf==='all'?'on':''}" onclick="setProgram('all')">${T.allprograms} (${s.rows.length})</button>`+
-      progs.map(p=>`<button class="${prf===p?'on':''}" onclick="setProgram('${esc(p)}')">${esc(p)} (${pc2[p]})</button>`).join("");
+      progs.map(p=>`<button class="${prf===p?'on':''}" onclick="setProgram('${jsq(p)}')">${esc(p)} (${pc2[p]})</button>`).join("");
   }else{prow.style.display="none";prf="all";}
   draw();
 }

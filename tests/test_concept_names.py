@@ -11,9 +11,10 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
-from kit import campaign, copy, copy_ui
+from kit import campaign, copy, copy_ui, ui
 
 CONCEPT = "Same Skills, Legal Level"
+APOS = "You're Ready, Don't Stop"
 
 
 def _rows():
@@ -93,6 +94,57 @@ class AdjustEndpointTest(unittest.TestCase):
 
     def test_unknown_concept_rejected(self):
         status, _ = self._post("/copy-adjust", {"concept": "Nope", "note": "x"})
+        self.assertEqual(status, 400)
+
+
+class ImageAdjustEndpointTest(unittest.TestCase):
+    """The visual review must accept the same human-readable concepts, including
+    apostrophes (the client escapes them into the onclick; the server gates on
+    path-safety + membership, not a slug regex)."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="ck-img-concept-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump({"concepts": [APOS]}, f)
+        with open(os.path.join(self.root, "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"pieces": [{"id": "p1", "concept": APOS, "format": "meta_feed_square",
+                                   "path": "x/p1.png", "status": "pending"}]}, f)
+        ui.Handler.mode = "review"
+        ui.Handler.root = self.root
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), ui.Handler)
+        self.addCleanup(self.server.shutdown)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def _post(self, path, payload):
+        req = urllib.request.Request(self.base + path, data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    def _get(self, path):
+        try:
+            with urllib.request.urlopen(self.base + path, timeout=10) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def test_adjust_with_apostrophe_concept(self):
+        status, body = self._post("/concept-style", {"concept": APOS, "note": "warmer palette"})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["count"], 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "styles", APOS + ".yaml")))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "requests.json")))
+
+    def test_style_get_rejects_traversal(self):
+        self.assertEqual(self._get("/style?concept=../evil"), 400)
+
+    def test_adjust_rejects_traversal(self):
+        status, _ = self._post("/concept-style", {"concept": "../evil", "note": "x"})
         self.assertEqual(status, 400)
 
 
