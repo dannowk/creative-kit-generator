@@ -14,7 +14,7 @@ import webbrowser
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from . import copy, i18n, onboard, ui
+from . import campaign, copy, i18n, onboard, ui
 
 _STEPS = ["Briefing", "Generate", "Review", "Deliver"]
 
@@ -802,11 +802,10 @@ class CopyHandler(ui.Handler):
                 return self._send(404, {"error": "not found"})
             return self._send(404, {"error": "not found"})
         if url.path.startswith("/adjust-ref"):
-            from . import campaign
             q = parse_qs(url.query)
             concept = q.get("concept", [""])[0]
             known = {r.get("concept") for r in (copy.load(self.root).get("rows") or [])}
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", concept) or concept not in known:
+            if not campaign.safe_concept(concept) or concept not in known:
                 return self._send(400, {"error": i18n.t("rv.err.concept", concept=concept)})
             name = q.get("name", [""])[0]
             if url.path == "/adjust-ref-delete":
@@ -826,7 +825,7 @@ class CopyHandler(ui.Handler):
             concept = payload.get("concept", "")
             rows = copy.load(self.root).get("rows") or []
             known = {r.get("concept") for r in rows}
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", concept) or concept not in known:
+            if not campaign.safe_concept(concept) or concept not in known:
                 return self._send(400, {"error": i18n.t("rv.err.concept", concept=concept)})
             note = (payload.get("note") or "").strip()
             if not note:

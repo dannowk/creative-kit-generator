@@ -1537,7 +1537,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         q = parse_qs(url.query)
         concept = q.get("concept", [""])[0]
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", concept) or concept not in self._known_concepts():
+        if not campaign.safe_concept(concept) or concept not in self._known_concepts():
             return self._send(400, {"error": i18n.t("rv.err.concept", concept=concept)})
         name = q.get("name", [""])[0]
         if url.path == "/style-ref-delete":
@@ -1659,7 +1659,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "queued": len(batch)})
         elif self.path == "/concept-style":
             concept = payload.get("concept", "")
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", concept) or concept not in self._known_concepts():
+            if not campaign.safe_concept(concept) or concept not in self._known_concepts():
                 return self._send(400, {"error": i18n.t("rv.err.concept", concept=concept)})
             pal = {}
             for r, v in (payload.get("palette") or {}).items():

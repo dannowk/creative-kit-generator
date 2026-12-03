@@ -149,6 +149,16 @@ def _spec_path(campaign, concept):
     return local if os.path.isfile(local) else os.path.join(TEMPLATES_DIR, f"{concept}.yaml")
 
 
+def safe_concept(name):
+    """A concept name usable as a file/folder name. Concepts are human-readable
+    ("Same Skills, Legal Level"), so spaces, commas and accents are allowed; only path
+    separators, traversal and control chars are refused. Membership in the campaign's
+    known concepts is checked separately by the caller."""
+    return (bool(name) and ".." not in name
+            and not any(c in name for c in "/\\\0")
+            and not any(ord(c) < 32 for c in name))
+
+
 def style_path(root, concept):
     return os.path.join(root, STYLES_DIR, f"{concept}.yaml")
 
