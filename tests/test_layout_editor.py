@@ -234,5 +234,49 @@ class FeedbackVarsTest(unittest.TestCase):
         self.assertEqual(after[1], before[1])
 
 
+MULTIPHOTO_SPEC = {
+    "id": "demo", "needs_photo": True,
+    "layers": [
+        {"op": "paper", "color": "paper"},
+        {"op": "photo", "fit": "subject", "size": ["w", "h*0.5"]},
+        {"op": "photo", "fit": "closeup", "size": ["w", "h*0.5"], "hide": "1"},
+        {"op": "paste", "at": [0, 0]},
+        {"op": "text", "ref": "copy.hook", "at": ["m", "h*0.8"], "width": "w-2*m",
+         "max_h": "h*0.2", "size": "round(scale*0.06)", "color": "ink"},
+    ],
+}
+
+
+class MultiPhotoChainTest(unittest.TestCase):
+    """Two photo ops (one hidden per format) feeding a single paste are ONE movable unit:
+    the cutout must carry whichever photo is active, not the hidden one."""
+
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="ck-layout-multi-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        os.makedirs(os.path.join(self.root, "assets"))
+        Image.new("RGB", (64, 64), (200, 30, 30)).save(os.path.join(self.root, "assets", "a.png"))
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(MULTIPHOTO_SPEC, f)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump({**CAMPAIGN, "assets": {"default": "assets/a.png"}}, f)
+        camp = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(camp)
+        state = campaign.run(camp, self.brand)
+        self.pid = state["pieces"][0]["id"]
+
+    def test_cutout_carries_active_photo(self):
+        from PIL import Image
+        ed = campaign.piece_editor(self.root, self.pid)
+        el = next(e for e in ed["elements"] if e["op"] == "photo")
+        self.assertEqual(el["i"], 3)
+        solo = Image.open(os.path.join(self.root, "review", "layout", self.pid, f"el-{el['i']}.png"))
+        self.assertEqual(solo.getpixel((540, 200))[3], 255)
+        base = Image.open(os.path.join(self.root, "review", "layout", self.pid, "base.png"))
+        self.assertNotEqual(base.getpixel((540, 200))[:3], solo.getpixel((540, 200))[:3])
+
+
 if __name__ == "__main__":
     unittest.main()

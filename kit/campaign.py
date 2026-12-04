@@ -347,7 +347,7 @@ def _photo_unit(layers, i):
             if lj.get("op") == "paste":
                 unit.add(j)
                 break
-            if lj.get("target") == "photo":
+            if lj.get("target") == "photo" or lj.get("op") == "photo":
                 unit.add(j)
     return unit
 
@@ -376,7 +376,8 @@ def piece_editor(root, piece_id, parts="all", move=None):
     for li, lj in enumerate(layers):
         if lj.get("op") == "photo":
             u = _photo_unit(layers, li)
-            units[li if lj.get("at") is not None else max(u)] = u
+            key = li if lj.get("at") is not None else max(u)
+            units[key] = units.get(key, set()) | u
     for e in movable:
         units.setdefault(e["i"], {e["i"]})
     skip = set().union(*units.values()) if units else set()
