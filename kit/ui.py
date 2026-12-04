@@ -145,7 +145,7 @@ dialog#zoom img{max-height:74vh}
 .lyhead{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fff,#f7f9fc)}
 .lyhead h3{margin:0;font-size:17px}
 .lyhint{margin:0;padding:10px 18px 0;font-size:13px}
-.lybody{display:grid;grid-template-columns:1fr 300px;grid-template-rows:minmax(0,1fr);max-height:min(78vh,calc(96vh - 118px))}
+.lybody{display:grid;grid-template-columns:1fr 172px 300px;grid-template-rows:minmax(0,1fr);height:min(78vh,calc(100vh - 150px));max-height:min(78vh,calc(100vh - 150px))}
 .lystage{position:relative;overflow:auto;display:grid;place-items:center;padding:14px;min-height:320px;background:radial-gradient(120% 120% at 50% 0%,#eef2f7,#e3e8ef)}
 .lycanvas{position:relative;box-shadow:0 8px 30px rgba(16,24,32,.22);border-radius:6px;overflow:hidden;background:#fff}
 .lycanvas img{display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:fill;user-select:none;-webkit-user-drag:none}
@@ -178,6 +178,10 @@ dialog#zoom img{max-height:74vh}
 .lyphotos::-webkit-scrollbar-thumb{background:#b9c4d0;border-radius:8px}
 .lyphotos::-webkit-scrollbar-thumb:hover{background:var(--accent)}
 .lypanel{border-left:1px solid var(--line);padding:14px 16px;overflow:auto;display:grid;gap:8px;grid-auto-rows:min-content;align-content:start;background:#fbfcfd}
+.lycols{display:contents}
+.lycol{display:contents}
+.lycolb{display:contents}
+.lycolb .lyfoot{margin-top:8px}
 .lypanel .stylelabel{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
 .lypanel select{min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;font-size:14px;color:var(--ink);width:100%}
 .lyrow{display:flex;gap:10px;align-items:center}
@@ -188,14 +192,17 @@ dialog#zoom img{max-height:74vh}
 .lyseg{display:flex;gap:6px;margin:2px 0}
 .lyseg button{flex:1;min-height:32px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:12.5px;color:var(--mut);cursor:pointer}
 .lyseg button.on{background:var(--accent);border-color:var(--accent);color:#fff}
-.lyzlist{display:grid;gap:4px;max-height:190px;overflow:auto;padding-right:2px}
-.lyzrow{display:flex;gap:4px;align-items:center}
-.lyzname{flex:1;text-align:left;min-height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:7px;background:#fff;font-size:12px;color:var(--ink);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lyrail{border-left:1px solid var(--line);background:#fbfcfd;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.lyrailhead{margin:0;padding:10px 10px 6px;font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;line-height:1.35}
+.lyzlist{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 8px 8px;display:grid;gap:3px;align-content:start;grid-auto-rows:min-content}
+.lyzrow{display:flex;gap:3px;align-items:center;min-width:0}
+.lyzname{flex:1;min-width:0;text-align:left;min-height:24px;padding:1px 6px;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:11px;color:var(--ink);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lyzrow.on .lyzname{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.lyzbtn{min-height:28px;padding:0 7px;font-size:11px}
-.lyzlist::-webkit-scrollbar{width:8px}
+.lyzbtn{min-height:24px;width:22px;padding:0;font-size:10px;justify-content:center}
+.lyrailhint{margin:0;padding:6px 10px 10px;font-size:10.5px;color:var(--mut);line-height:1.4;border-top:1px solid var(--line)}
+.lyzlist::-webkit-scrollbar{width:6px}
 .lyzlist::-webkit-scrollbar-track{background:#e9edf2}
-.lyzlist::-webkit-scrollbar-thumb{background:#b9c4d0;border-radius:8px}
+.lyzlist::-webkit-scrollbar-thumb{background:#b9c4d0;border-radius:6px}
 .lyzlist::-webkit-scrollbar-thumb:hover{background:var(--accent)}
 .lychk{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink);cursor:pointer}
 .lychk input{width:16px;height:16px;accent-color:var(--accent)}
@@ -212,7 +219,16 @@ dialog#zoom img{max-height:74vh}
 .lystage::-webkit-scrollbar-track,.lypanel::-webkit-scrollbar-track{background:#e9edf2}
 .lystage::-webkit-scrollbar-thumb,.lypanel::-webkit-scrollbar-thumb{background:#b9c4d0;border-radius:8px;border:2px solid #e9edf2}
 .lystage::-webkit-scrollbar-thumb:hover,.lypanel::-webkit-scrollbar-thumb:hover{background:var(--accent)}
-@media (max-width:820px){.lybody{grid-template-columns:1fr;grid-template-rows:none;max-height:none}.lypanel{border-left:0;border-top:1px solid var(--line);max-height:56vh}.lystage{max-height:52vh}}
+@media (max-width:820px){.lybody{grid-template-columns:1fr;grid-template-rows:none;height:auto;max-height:none}
+.lyrail{border-left:0;border-top:1px solid var(--line);overflow:visible}
+.lyzlist{overflow:visible;grid-template-columns:1fr 1fr;padding:0 10px 10px}
+.lypanel{border-left:0;border-top:1px solid var(--line);max-height:56vh}.lystage{max-height:52vh}}
+@media (min-width:1280px){.layoutdlg{max-width:min(1560px,98vw);width:min(1560px,98vw)}
+.lybody{grid-template-columns:minmax(0,1fr) 172px 560px}
+.lycols{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-content:start;min-width:0}
+.lycol{display:grid;gap:8px;align-content:start;grid-auto-rows:min-content;min-width:0}
+.lycolb{display:flex;flex-direction:column;gap:8px}
+.lycolb .lyfoot{margin-top:auto}}
 dialog#rulealarm{max-width:min(720px,94vw);padding:0;border:2px solid var(--accent);
  box-shadow:0 18px 60px rgba(12,34,68,.3)}
 .rulebody{padding:18px 20px 16px}
@@ -651,13 +667,17 @@ def review_page():
 <div class="lyhandles" id="lyhandles"></div>
 </div>
 </div>
+<aside class="lyrail">
+<p class="lyrailhead">{i18n.t('rv.js.ed.zorder')}</p>
+<div class="lyzlist" id="lyzlist"></div>
+<p class="lyrailhint">{i18n.t('rv.js.ed.zhint')}</p>
+</aside>
 <aside class="lypanel">
+<div class="lycols">
+<div class="lycol">
 <label class="stylelabel" for="lyselect">{i18n.t('rv.js.ed.elements')}</label>
 <select id="lyselect" onchange="lyPick(this.value)"></select>
 <p class="meta" id="lyselcount"></p>
-<p class="meta" style="margin:6px 0 0">{i18n.t('rv.js.ed.zorder')}</p>
-<div class="lyzlist" id="lyzlist"></div>
-<p class="meta lybghint">{i18n.t('rv.js.ed.zhint')}</p>
 <p class="meta">{i18n.t('rv.js.ed.offset')}</p>
 <div class="lyrow">
 <label class="lyaxis">X <input type="number" id="lyx" step="1" onchange="lySetAxis(0,this.value)"></label>
@@ -690,6 +710,8 @@ def review_page():
 <div class="lyrow lyzoomrow"><span class="meta">{i18n.t('rv.js.ed.zoom')}</span>
 <input type="range" id="lyzoom" min="40" max="160" value="100" oninput="lyZoom(this.value)">
 <span class="meta" id="lyzoomval">100%</span></div>
+</div>
+<div class="lycol lycolb">
 <p class="meta" style="margin:6px 0 0">{i18n.t('rv.js.ed.background')}</p>
 <div class="lyphotos" id="lyphotos"></div>
 <p class="meta lybghint">{i18n.t('rv.js.ed.bghint')}</p>
@@ -707,6 +729,8 @@ def review_page():
 <a class="btn" id="lyexport" download>{i18n.t('rv.js.ed.export')}</a>
 </div>
 <p class="meta" id="lymsg"></p>
+</div>
+</div>
 </div>
 </aside>
 </div>
@@ -1297,6 +1321,10 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(k==="z"){ ev.preventDefault(); if(ev.shiftKey) lyRedo(); else lyUndo(); }
     else if(k==="y"){ ev.preventDefault(); lyRedo(); }
   });
+  if(window.ResizeObserver){ let raf=0;
+    new ResizeObserver(()=>{ cancelAnimationFrame(raf);
+      raf=requestAnimationFrame(()=>{ if(document.getElementById("layout").open) lyRender(); });
+    }).observe(document.getElementById("lystage")); }
 });
 function lySchedulePreview(){ clearTimeout(lyPrevTimer); lyPrevTimer=setTimeout(lyPreview,260); }
 async function lyPreview(){
