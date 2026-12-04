@@ -19,7 +19,7 @@ _BIN = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
         ast.Pow: operator.pow}
 
 OPS = ("canvas", "paper", "gradient", "grid", "wave", "photo", "paste", "grade", "fade_to",
-       "light_leak", "film_texture", "multiply", "halftone", "rule", "card", "badge", "pill",
+       "light_leak", "film_texture", "multiply", "halftone", "rule", "card", "badge", "pill", "marker",
        "logo", "text", "kicker", "cta", "tracked")
 # Ops that paint background/image: skipped in overlay mode (only brand/text over transparency).
 BG_OPS = {"canvas", "paper", "gradient", "grid", "wave", "photo", "paste", "grade", "fade_to",
@@ -72,6 +72,22 @@ def _layers(spec, geo):
         key = "tight"
     branch = variants.get(key) or {}
     return branch.get("layers") or spec.get("layers") or [], branch.get("vars") or spec.get("vars") or {}
+
+
+def _aa_shape(size, color, kind, ss=4):
+    """Anti-aliased filled ellipse / pill: drawn at ss x resolution, shrunk with LANCZOS, used as alpha."""
+    from PIL import ImageDraw
+    w, h = size
+    mask = Image.new("L", (w * ss, h * ss), 0)
+    md = ImageDraw.Draw(mask)
+    if kind == "ellipse":
+        md.ellipse([0, 0, w * ss - 1, h * ss - 1], fill=255)
+    else:
+        md.rounded_rectangle([0, 0, w * ss - 1, h * ss - 1], radius=h * ss / 2, fill=255)
+    mask = mask.resize((w, h), Image.LANCZOS)
+    out = Image.new("RGBA", (w, h), tuple(color) + (0,))
+    out.putalpha(mask)
+    return out
 
 
 def _ref(value, ctx):
@@ -156,6 +172,9 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             return canvas
         return surface if layer.get("target") == "photo" else canvas
 
+    v["zoom45"] = float(ctx.get("zoom45", 1) or 1)
+    v["ybias45"] = float(ctx.get("ybias45", 0) or 0)
+    v["ybias"] = float(ctx.get("ybias", 0) or 0)  # per-piece crop nudge (subject.json "<asset>@ybias")
     layers, spec_vars = _layers(spec, geo)
     for name, expr in spec_vars.items():
         v[name] = evaluate(expr, v)
@@ -165,11 +184,16 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
         op = layer.get("op")
         if op is None:
             continue
-        if skip and li in skip:
-            continue
-        if solo:
-            if li not in only:
+        if layer.get("hide") is not None and evaluate(layer["hide"], v):
+            continue  # per-format switch (e.g. no logo or CTA on 9:16)
+        discard = bool(skip and li in skip) or (solo and li not in only)
+        if discard:
+            if op not in ("text", "pill"):
                 continue
+            # measure-only pass: later layers position off feedback vars (text_bottom,
+            # pill_x/pill_w), so skipped text/pill still run — on a scratch canvas.
+            saved_canvas, saved_trace = canvas, trace
+            canvas, trace = canvas.copy(), {"elements": []}
         elif transparent and op in BG_OPS:
             continue
 
@@ -213,7 +237,9 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
                                     fx_at=layer.get("fx_at", 0.5),
                                     face_y=layer.get("face_y", 0.27))
             elif fit == "subject":
-                surface = P.crop(photo, pw, ph, fx, subject_at=layer.get("subject_at", 0.5))
+                surface = P.crop(photo, pw, ph, fx, subject_at=layer.get("subject_at", 0.5),
+                                 y_bias=evaluate(layer.get("y_bias", 0.15), v),
+                                 zoom=evaluate(layer.get("zoom_s", 1), v))
             else:
                 surface = P.resize_and_crop(photo, (pw, ph))
             if layer.get("at") is not None:
@@ -344,9 +370,8 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             from PIL import ImageDraw
             at = pos(layer.get("at", ["m", "m"]))
             d = round(evaluate(layer.get("size", "round(scale*0.16)"), v))
-            ov = Image.new("RGBA", (d, d), (0, 0, 0, 0))
+            ov = _aa_shape((d, d), brand.color(layer.get("color", "accent")), "ellipse")
             od = ImageDraw.Draw(ov)
-            od.ellipse([0, 0, d - 1, d - 1], fill=brand.color(layer.get("color", "accent")) + (255,))
             text = _ref(layer.get("ref"), ctx) or layer.get("text", "")
             sep = layer.get("separator", "\n")
             lines = [l.strip() for l in str(text).split(sep) if l.strip()] or [""]
@@ -380,15 +405,30 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             pad_x, pad_y = round(fs * 0.95), round(fs * 0.6)
             pw = round(font.getlength(label) + 2 * pad_x)
             ph = round(fs + 2 * pad_y)
-            ov = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+            ov = _aa_shape((pw, ph), brand.color(layer.get("color", "accent")), "pill")
             od = ImageDraw.Draw(ov)
-            od.rounded_rectangle([0, 0, pw - 1, ph - 1], radius=ph / 2,
-                                 fill=brand.color(layer.get("color", "accent")) + (255,))
             od.text((pw / 2, ph / 2), label, font=font,
                     fill=brand.color(layer.get("text_color", "white")), anchor="mm")
             canvas.alpha_composite(ov, (round(at[0]), round(at[1])))
+            v["pill_x"], v["pill_w"] = at[0], pw
             trace["elements"].append({"i": li, "op": "pill", "label": str(label)[:48] or "Pill",
                                       "box": (at[0], at[1], at[0] + pw, at[1] + ph)})
+
+        elif op == "marker":
+            # anti-aliased rounded bar (e.g. the red marker left of the program name)
+            canvas = canvas.convert("RGBA")
+            at = pos(layer.get("at", ["m", "m"]))
+            mw, mh = (max(1, round(evaluate(z, v))) for z in layer["size"])
+            r = evaluate(layer.get("radius", 2), v)
+            ss = 4
+            mask = Image.new("L", (mw * ss, mh * ss), 0)
+            from PIL import ImageDraw
+            ImageDraw.Draw(mask).rounded_rectangle([0, 0, mw * ss - 1, mh * ss - 1], radius=r * ss, fill=255)
+            mask = mask.resize((mw, mh), Image.LANCZOS)
+            ov = Image.new("RGBA", (mw, mh), tuple(brand.color(layer.get("color", "accent"))) + (0,))
+            ov.putalpha(mask)
+            canvas.alpha_composite(ov, (round(at[0]), round(at[1])))
+            trace["elements"].append({"i": li, "op": "marker", "label": "Marker", "box": (at[0], at[1], at[0] + mw, at[1] + mh)})
 
         elif op == "logo":
             if logo is None:
@@ -418,7 +458,20 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             style["nobreak"] = [t for group in style["nobreak"] for t in
                                 (group if isinstance(group, list) else [group])]
             text = _ref(layer.get("ref"), ctx)
+            # "¦" = optional forced break: a newline, or a plain space on layers marked `flat`
+            text = text.replace("¦", " " if evaluate(layer.get("flat", 0), v) else "\n")
+            text = text.replace("§", " " if evaluate(layer.get("join", 0), v) else "\n")  # "§" = break unless `join`
             text_color = brand.color(layer.get("color", "white"))
+            if layer.get("valign") == "top":
+                # `at` y is the TOP of the block: measure on a scratch copy, then anchor the real draw
+                box_top = at[1]
+                t0 = P.draw_copy(canvas.copy(), at[0], box_top + max_h, width, max_h, text, size,
+                                 text_color, style, align=layer.get("align", "left"),
+                                 accent=brand.color(layer.get("accent", "accent")),
+                                 min_size=layer.get("min_size", 14), max_lines=int(evaluate(layer.get("max_lines", 4), v)),
+                                 metrics={})
+                at = (at[0], box_top + (box_top + max_h - t0))
+            v["text_bottom"] = at[1]
             region = (max(0, round(at[0])), max(0, round(at[1] - max_h)),
                       min(w, round(at[0] + width)), min(h, round(at[1])))
             under = None
@@ -431,7 +484,7 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
                               text_color, style,
                               align=layer.get("align", "left"),
                               accent=brand.color(layer.get("accent", "accent")),
-                              min_size=layer.get("min_size", 14), max_lines=layer.get("max_lines", 4),
+                              min_size=layer.get("min_size", 14), max_lines=int(evaluate(layer.get("max_lines", 4), v)),
                               metrics=metrics)
             trace["elements"].append({"i": li, "op": "text", "label": str(text)[:48] or "Text",
                                       "box": (at[0], top, at[0] + width, at[1]),
@@ -485,6 +538,9 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
 
         else:
             raise ValueError(f"unknown op in spec '{spec.get('id')}': {op}")
+
+        if discard:
+            canvas, trace = saved_canvas, saved_trace
 
     return canvas.convert("RGBA") if (transparent or solo) else canvas.convert("RGB")
 

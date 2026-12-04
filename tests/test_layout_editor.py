@@ -179,5 +179,60 @@ class LayoutEditorPhotoTest(unittest.TestCase):
             campaign.set_piece_photo(self.root, "nope", "assets/a.png")
 
 
+FEEDBACK_SPEC = {
+    "id": "demo", "needs_photo": False,
+    "layers": [
+        {"op": "paper", "color": "paper"},
+        {"op": "text", "ref": "copy.hook", "at": ["m", "h*0.5"], "width": "w-2*m",
+         "max_h": "h*0.3", "size": "round(scale*0.08)", "color": "ink"},
+        {"op": "kicker", "ref": "program", "at": ["m", "text_bottom + 20"],
+         "size": "round(scale*0.03)", "color": "ink"},
+        {"op": "pill", "at": ["m", "h*0.8"], "color": "accent"},
+        {"op": "logo", "ink": "ink", "at": ["pill_x + pill_w + 20", "h*0.8"], "scale": 0.2},
+    ],
+}
+
+
+class FeedbackVarsTest(unittest.TestCase):
+    """Specs chain layers off feedback vars (text_bottom, pill_x/pill_w). The editor's
+    skip/only renders must measure skipped text/pill layers so those boxes stay exact."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="ck-layout-fb-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(FEEDBACK_SPEC, f)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump(CAMPAIGN, f)
+        camp = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(camp)
+        state = campaign.run(camp, self.brand)
+        self.pid = state["pieces"][0]["id"]
+
+    def _el(self, payload, op):
+        return next(e for e in payload["elements"] if e["op"] == op)
+
+    def test_editor_opens_and_solo_boxes_match_full_render(self):
+        ed = campaign.piece_editor(self.root, self.pid)
+        lay = campaign.piece_layout(self.root, self.pid)
+        for op in ("kicker", "logo"):
+            self.assertEqual(tuple(self._el(ed, op)["box"]), tuple(self._el(lay, op)["box"]), op)
+
+    def test_moving_text_drags_dependent_kicker(self):
+        before = self._el(campaign.piece_layout(self.root, self.pid), "kicker")["box"]
+        campaign.set_piece_move(self.root, self.pid, {1: [0, 40]})
+        after = self._el(campaign.piece_layout(self.root, self.pid), "kicker")["box"]
+        self.assertEqual(after[1], before[1] + 40)
+        self.assertEqual(after[0], before[0])
+
+    def test_moving_pill_drags_dependent_logo(self):
+        before = self._el(campaign.piece_layout(self.root, self.pid), "logo")["box"]
+        campaign.set_piece_move(self.root, self.pid, {3: [25, 0]})
+        after = self._el(campaign.piece_layout(self.root, self.pid), "logo")["box"]
+        self.assertEqual(after[0], before[0] + 25)
+        self.assertEqual(after[1], before[1])
+
+
 if __name__ == "__main__":
     unittest.main()

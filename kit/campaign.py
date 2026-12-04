@@ -530,7 +530,10 @@ def run(campaign, brand=None, only_concepts=None, only_formats=None, limit=None,
         extra = {"program": copy.get("program") or lookup(campaign.get("labels"), combo) or "",
                  "campus": copy.get("campus", campaign.get("campus", "")),
                  "cta": copy.get("cta", campaign.get("cta", "Learn more")),
-                 "brand_name": brand.name}
+                 "brand_name": brand.name,
+                 "ybias": overrides.get((os.path.basename(asset_path) if asset_path else "") + "@ybias", 0),
+                 "ybias45": overrides.get((os.path.basename(asset_path) if asset_path else "") + "@ybias45", 0),
+                 "zoom45": overrides.get((os.path.basename(asset_path) if asset_path else "") + "@zoom45", 1)}
         for concept in concepts:
             spec = specs[concept]
             c_photo, c_fx, c_path = photo, fx, asset_path
@@ -566,15 +569,24 @@ def run(campaign, brand=None, only_concepts=None, only_formats=None, limit=None,
                 cb = styled_brand(cbrands[concept], pstyle)
                 if pstyle:
                     pbrands.append(cb)
-                img = render.render(spec, cb, geo, photo=c_photo, fx=c_fx, logo=logo,
+                r_photo, r_fx, r_path = c_photo, c_fx, c_path
+                if c_path and geo["h"] / geo["w"] > 1.5:
+                    # tall formats (9:16) may ship their own, vertically extended photo
+                    stem, ext = os.path.splitext(c_path)
+                    alt = f"{stem}_story{ext}"
+                    if os.path.isfile(alt):
+                        r_photo = Image.open(alt).convert("RGB")
+                        r_fx = overrides.get(os.path.basename(alt), c_fx)
+                        r_path = alt
+                img = render.render(spec, cb, geo, photo=r_photo, fx=r_fx, logo=logo,
                                     copy=merged, extra=extra, trace=trace,
                                     move=pstyle.get("move"))
                 if traces is not None:
                     traces[name] = trace
                 if on_render is not None:
                     on_render(name, img, trace,
-                              {"spec": spec, "brand": cb, "geo": geo, "photo": c_photo,
-                               "fx": c_fx, "photo_path": c_path, "logo": logo,
+                              {"spec": spec, "brand": cb, "geo": geo, "photo": r_photo,
+                               "fx": r_fx, "photo_path": r_path, "logo": logo,
                                "copy": merged, "extra": extra, "move": pstyle.get("move")})
                 findings = compliance.run(img, trace, cb)
                 rel = os.path.join(concept, f"{name}.png")

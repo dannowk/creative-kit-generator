@@ -31,13 +31,13 @@ def subject_center(img):
     return 0.5 + (centroid - 0.5) * 0.6
 
 
-def crop(img, w, h, center, subject_at=0.5):
+def crop(img, w, h, center, subject_at=0.5, y_bias=0.15, zoom=1.0):
     """Cover w×h with the person at horizontal position subject_at; crops more below than above."""
-    ratio = max(w / img.width, h / img.height)
+    ratio = max(w / img.width, h / img.height) * max(1.0, zoom)
     sw, sh = round(img.width * ratio), round(img.height * ratio)
     scaled = img.resize((sw, sh), LANCZOS)
     x0 = max(0, min(round(center * sw - subject_at * w), sw - w))
-    y0 = round((sh - h) * 0.15)
+    y0 = round((sh - h) * y_bias)
     return scaled.crop((x0, y0, x0 + w, y0 + h))
 
 
@@ -191,7 +191,10 @@ def halftone(size, corner, color, opacity=0.45, step=None, reach=0.9):
 def tokens(text):
     """[bracket] marks the highlight word; may span several words."""
     out, marked = [], False
-    for raw in text.split():
+    for raw in text.replace("\n", " \ue000 ").split():
+        if raw == "\ue000":  # explicit line break in the copy
+            out.append(("\n", False))
+            continue
         start = raw.startswith("[")
         marked = marked or start
         out.append((raw.replace("[", "").replace("]", ""), marked))
@@ -225,6 +228,11 @@ def draw_copy(canvas, x, y_bottom, width, max_h, text, start, color, font_style,
 
         cand, cur = [], []
         for wd in words:
+            if wd[0] == "\n":
+                if cur:
+                    cand.append(cur)
+                    cur = []
+                continue
             if sum(wl(t) for t in cur + [wd]) + base.getlength(" ") * len(cur) <= width:
                 cur.append(wd)
             elif cur and wl(wd) <= width:
@@ -241,7 +249,7 @@ def draw_copy(canvas, x, y_bottom, width, max_h, text, start, color, font_style,
         size -= 2
 
     if lines is None:
-        lines = [[w] for w in words]
+        lines = [[w] for w in words if w[0] != "\n"]
     if metrics is not None:
         metrics["size"] = size
         metrics["lines"] = len(lines)
