@@ -394,9 +394,68 @@ class PanTest(unittest.TestCase):
         self.assertEqual(ed["pan"], {1: [1.0, 0.0]})
         el = next(e for e in ed["elements"] if e["op"] == "photo")
         self.assertGreater(el["slack"][0], 0)
+        v = el["view"]
+        self.assertEqual(v["full"], [lay["w"] + el["slack"][0], lay["h"] + el["slack"][1]])
+        for a in (0, 1):
+            self.assertTrue(0 <= v["org"][a] <= el["slack"][a])
+        self.assertTrue(el["psrc"].startswith("/img?path="))
         campaign.set_piece_move(self.root, self.pid, {}, {1: [9, 0]}, {})
         style = campaign.load_style(self.root, "demo")
         self.assertEqual(style["pieces"][self.pid]["pan"], {1: [1.0, 0.0]})  # clamped
+
+
+CLOSEUP_SPEC = {
+    "id": "demo", "needs_photo": True,
+    "layers": [
+        {"op": "paper", "color": "paper"},
+        {"op": "photo", "size": ["w", "h*0.6"], "at": [0, 0], "fit": "closeup"},
+    ],
+}
+
+
+class CloseupViewTest(unittest.TestCase):
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="ck-layout-closeup-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        os.makedirs(os.path.join(self.root, "assets"))
+        im = Image.new("RGB", (128, 128), (200, 30, 30))
+        for y in range(64, 128):
+            for x in range(128):
+                im.putpixel((x, y), (30, 30, 200))
+        im.save(os.path.join(self.root, "assets", "a.png"))
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(CLOSEUP_SPEC, f)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump({**CAMPAIGN, "assets": {"default": "assets/a.png"}}, f)
+        camp = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(camp)
+        state = campaign.run(camp, self.brand)
+        self.pid = state["pieces"][0]["id"]
+
+    def test_closeup_view_geometry_and_pan(self):
+        from PIL import Image
+        lay = campaign.piece_layout(self.root, self.pid)
+        ed = campaign.piece_editor(self.root, self.pid)
+        el = next(e for e in ed["elements"] if e["op"] == "photo")
+        v = el["view"]
+        ph = round(lay["h"] * 0.6)
+        self.assertEqual(v["full"][0], lay["w"])
+        self.assertAlmostEqual(v["full"][1] - ph, el["slack"][1], delta=1)
+        self.assertGreater(el["slack"][1], 0)
+        for a in (0, 1):
+            self.assertTrue(0 <= v["org"][a] <= el["slack"][a])
+        pt = (lay["w"] // 2, ph // 2)
+        camp = campaign.load_campaign(self.root)
+        campaign.set_piece_move(self.root, self.pid, {}, {1: [0, -1]}, {})
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        top = Image.open(os.path.join(self.root, "out", "demo", self.pid + ".png")).getpixel(pt)
+        campaign.set_piece_move(self.root, self.pid, {}, {1: [0, 1]}, {})
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        bottom = Image.open(os.path.join(self.root, "out", "demo", self.pid + ".png")).getpixel(pt)
+        self.assertGreater(top[0], top[2])  # red half
+        self.assertGreater(bottom[2], bottom[0])  # blue half
 
 
 if __name__ == "__main__":

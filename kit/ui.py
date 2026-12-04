@@ -145,7 +145,7 @@ dialog#zoom img{max-height:74vh}
 .lyhead{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fff,#f7f9fc)}
 .lyhead h3{margin:0;font-size:17px}
 .lyhint{margin:0;padding:10px 18px 0;font-size:13px}
-.lybody{display:grid;grid-template-columns:1fr 300px;max-height:78vh}
+.lybody{display:grid;grid-template-columns:1fr 300px;grid-template-rows:minmax(0,1fr);max-height:min(78vh,calc(96vh - 118px))}
 .lystage{position:relative;overflow:auto;display:grid;place-items:center;padding:14px;min-height:320px;background:radial-gradient(120% 120% at 50% 0%,#eef2f7,#e3e8ef)}
 .lycanvas{position:relative;box-shadow:0 8px 30px rgba(16,24,32,.22);border-radius:6px;overflow:hidden;background:#fff}
 .lycanvas img{display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:fill;user-select:none;-webkit-user-drag:none}
@@ -154,6 +154,10 @@ dialog#zoom img{max-height:74vh}
 .lyel{position:absolute;pointer-events:none}
 .lygrid{position:absolute;inset:0;pointer-events:none}
 .lymarquee{position:absolute;border:1.5px dashed var(--accent);background:rgba(11,107,203,.10);border-radius:3px;pointer-events:none}
+#lycrop{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#lycrop img{position:absolute;left:0;top:0;max-width:none;max-height:none;object-fit:fill}
+#lycropwin{position:absolute;border:2px solid var(--accent);box-shadow:0 0 0 9999px rgba(16,24,32,.55)}
+#lycropwin::after{content:"";position:absolute;inset:0;border:1px dashed rgba(255,255,255,.65)}
 .lyhandles{position:absolute;inset:0}
 .lyhandle{position:absolute;border:1.5px dashed rgba(11,107,203,0);border-radius:4px;background:transparent;cursor:grab;touch-action:none}
 .lyhandle:hover{border-color:var(--accent);background:rgba(11,107,203,.08)}
@@ -173,7 +177,7 @@ dialog#zoom img{max-height:74vh}
 .lyphotos::-webkit-scrollbar-track{background:#e9edf2;border-radius:8px}
 .lyphotos::-webkit-scrollbar-thumb{background:#b9c4d0;border-radius:8px}
 .lyphotos::-webkit-scrollbar-thumb:hover{background:var(--accent)}
-.lypanel{border-left:1px solid var(--line);padding:14px 16px;overflow:auto;display:grid;gap:8px;align-content:start;background:#fbfcfd}
+.lypanel{border-left:1px solid var(--line);padding:14px 16px;overflow:auto;display:grid;gap:8px;grid-auto-rows:min-content;align-content:start;background:#fbfcfd}
 .lypanel .stylelabel{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
 .lypanel select{min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;font-size:14px;color:var(--ink);width:100%}
 .lyrow{display:flex;gap:10px;align-items:center}
@@ -198,12 +202,17 @@ dialog#zoom img{max-height:74vh}
 .lyzoomrow input[type=range]{flex:1;accent-color:var(--accent)}
 .lyactions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
 .lyactions .btn{justify-content:center}
+.lyfoot{position:sticky;bottom:-14px;background:#fbfcfd;border-top:1px solid var(--line);
+ padding:10px 0 14px;margin-top:8px;display:grid;gap:8px}
+.lyhist{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.lyhist .btn{justify-content:center;min-height:32px;font-size:12.5px}
+.lyhist .btn:disabled{opacity:.45;cursor:default}
 #lymsg{min-height:18px}
 .lystage::-webkit-scrollbar,.lypanel::-webkit-scrollbar{width:10px;height:10px}
 .lystage::-webkit-scrollbar-track,.lypanel::-webkit-scrollbar-track{background:#e9edf2}
 .lystage::-webkit-scrollbar-thumb,.lypanel::-webkit-scrollbar-thumb{background:#b9c4d0;border-radius:8px;border:2px solid #e9edf2}
 .lystage::-webkit-scrollbar-thumb:hover,.lypanel::-webkit-scrollbar-thumb:hover{background:var(--accent)}
-@media (max-width:820px){.lybody{grid-template-columns:1fr;max-height:none}.lypanel{border-left:0;border-top:1px solid var(--line)}.lystage{max-height:52vh}}
+@media (max-width:820px){.lybody{grid-template-columns:1fr;grid-template-rows:none;max-height:none}.lypanel{border-left:0;border-top:1px solid var(--line);max-height:56vh}.lystage{max-height:52vh}}
 dialog#rulealarm{max-width:min(720px,94vw);padding:0;border:2px solid var(--accent);
  box-shadow:0 18px 60px rgba(12,34,68,.3)}
 .rulebody{padding:18px 20px 16px}
@@ -636,6 +645,7 @@ def review_page():
 <img id="lybase" alt="">
 <div id="lyels"></div>
 <img id="lyimg" alt="">
+<div id="lycrop" hidden><img id="lycropimg" alt=""><div id="lycropwin"></div></div>
 <div class="lygrid" id="lygrid" hidden></div>
 <div class="lymarquee" id="lymarquee" hidden></div>
 <div class="lyhandles" id="lyhandles"></div>
@@ -645,6 +655,9 @@ def review_page():
 <label class="stylelabel" for="lyselect">{i18n.t('rv.js.ed.elements')}</label>
 <select id="lyselect" onchange="lyPick(this.value)"></select>
 <p class="meta" id="lyselcount"></p>
+<p class="meta" style="margin:6px 0 0">{i18n.t('rv.js.ed.zorder')}</p>
+<div class="lyzlist" id="lyzlist"></div>
+<p class="meta lybghint">{i18n.t('rv.js.ed.zhint')}</p>
 <p class="meta">{i18n.t('rv.js.ed.offset')}</p>
 <div class="lyrow">
 <label class="lyaxis">X <input type="number" id="lyx" step="1" onchange="lySetAxis(0,this.value)"></label>
@@ -672,9 +685,6 @@ def review_page():
 <label class="lyaxis">X <input type="range" id="lypanx" min="-100" max="100" value="0" oninput="lyPanAxis(0,this.value)"></label>
 <label class="lyaxis">Y <input type="range" id="lypany" min="-100" max="100" value="0" oninput="lyPanAxis(1,this.value)"></label>
 </div>
-<p class="meta" style="margin:6px 0 0">{i18n.t('rv.js.ed.zorder')}</p>
-<div class="lyzlist" id="lyzlist"></div>
-<p class="meta lybghint">{i18n.t('rv.js.ed.zhint')}</p>
 <label class="lychk"><input type="checkbox" id="lysnap" onchange="lyRender()"> {i18n.t('rv.js.ed.snap')}</label>
 <label class="lychk"><input type="checkbox" id="lygridchk" onchange="lyToggleGrid()"> {i18n.t('rv.js.ed.grid')}</label>
 <div class="lyrow lyzoomrow"><span class="meta">{i18n.t('rv.js.ed.zoom')}</span>
@@ -683,6 +693,11 @@ def review_page():
 <p class="meta" style="margin:6px 0 0">{i18n.t('rv.js.ed.background')}</p>
 <div class="lyphotos" id="lyphotos"></div>
 <p class="meta lybghint">{i18n.t('rv.js.ed.bghint')}</p>
+<div class="lyfoot">
+<div class="lyhist">
+<button class="btn" id="lyundo" onclick="lyUndo()" disabled>↩ {i18n.t('rv.js.ed.undo')}</button>
+<button class="btn" id="lyredo" onclick="lyRedo()" disabled>↪ {i18n.t('rv.js.ed.redo')}</button>
+</div>
 <div class="lyactions">
 <button class="btn" onclick="lyResetOne()">{i18n.t('rv.js.ed.resetone')}</button>
 <button class="btn" onclick="lyResetAll()">{i18n.t('rv.js.ed.resetall')}</button>
@@ -692,6 +707,7 @@ def review_page():
 <a class="btn" id="lyexport" download>{i18n.t('rv.js.ed.export')}</a>
 </div>
 <p class="meta" id="lymsg"></p>
+</div>
 </aside>
 </div>
 </dialog>
@@ -928,8 +944,29 @@ async function regen(id){
 }
 let lyId=null, lyData=null, lyMoves={}, lyPan={}, lyZ={}, lyMode="frame", lySel=new Set(), lyPrimary=null, lyScale=1, lyZoomPct=100;
 let lyFlat=true, lyPrevTimer=null, lyPrevSeq=0;
+let lyHist=[], lyFut=[], lyLastKey="", lyLastPush=0;
+function lyState(){ return JSON.parse(JSON.stringify({move:lyMoves,pan:lyPan,z:lyZ})); }
+function lyPush(key){
+  const now=Date.now();
+  if(key&&key===lyLastKey&&now-lyLastPush<900){ lyLastPush=now; return; }
+  lyHist.push(lyState()); if(lyHist.length>100) lyHist.shift();
+  lyFut=[]; lyLastKey=key||""; lyLastPush=now; lyHistBtns();
+}
+function lyApplyState(s){
+  lyMoves=s.move; lyPan=s.pan; lyZ=s.z;
+  lyReorder(); lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview();
+}
+function lyUndo(){ if(!lyHist.length) return;
+  lyFut.push(lyState()); lyApplyState(lyHist.pop()); lyLastKey=""; lyHistBtns(); }
+function lyRedo(){ if(!lyFut.length) return;
+  lyHist.push(lyState()); lyApplyState(lyFut.pop()); lyLastKey=""; lyHistBtns(); }
+function lyHistBtns(){
+  const u=document.getElementById("lyundo"), r=document.getElementById("lyredo");
+  if(u) u.disabled=!lyHist.length; if(r) r.disabled=!lyFut.length;
+}
 async function openLayout(id){
   lyId=id; lyData=null; lyMoves={}; lyPan={}; lyZ={}; lyMode="frame"; lySel=new Set(); lyPrimary=null; lyZoomPct=100;
+  lyHist=[]; lyFut=[]; lyLastKey=""; lyHistBtns();
   document.getElementById("lyzoom").value=100; document.getElementById("lyzoomval").textContent="100%";
   document.getElementById("lymsg").textContent=T["ed.loading"];
   document.getElementById("lysub").textContent=id;
@@ -946,6 +983,7 @@ function lyInit(d){
   lyData=d; lyMoves={}; for(const k in (d.move||{})) lyMoves[k]=d.move[k].slice();
   lyPan={}; for(const k in (d.pan||{})) lyPan[k]=d.pan[k].slice();
   lyZ={}; for(const k in (d.z||{})) lyZ[k]=d.z[k];
+  lyHist=[]; lyFut=[]; lyLastKey=""; lyHistBtns();
   const els=lyOrder();
   lySel=new Set(els.length?[String(els[0].i)]:[]); lyPrimary=els.length?String(els[0].i):null;
   document.getElementById("lysub").textContent=d.concept+" · "+d.format+" · "+d.w+"×"+d.h;
@@ -991,6 +1029,7 @@ function lyZList(){
 function lyZMove(i,dir){
   const els=lyOrder(); const idx=els.findIndex(e=>String(e.i)===String(i));
   const j=idx+dir; if(j<0||j>=els.length) return;
+  lyPush("z");
   const a=els[idx], b=els[j];
   const ra=lyZ[a.i]!=null?lyZ[a.i]:a.i, rb=lyZ[b.i]!=null?lyZ[b.i]:b.i;
   lyZ[a.i]=rb; lyZ[b.i]=ra;
@@ -1010,14 +1049,42 @@ function lyModeUI(){
   px.value=Math.round(p[0]*100); py.value=Math.round(p[1]*100);
   px.disabled=!sl[0]; py.disabled=!sl[1];
 }
-function lySetMode(m){ lyMode=m; lyModeUI(); }
+function lySetMode(m){ lyMode=m; lyModeUI(); lyCropUI(); if(m==="frame") lySchedulePreview(); }
+function lyCropEl(){
+  if(lyMode!=="inside"||lyPrimary==null||lySel.size!==1) return null;
+  const e=(lyData?lyData.elements:[]).find(x=>String(x.i)===String(lyPrimary));
+  return (e&&e.op==="photo"&&e.view&&e.psrc)?e:null;
+}
+function lyCropUI(){
+  const e=lyCropEl(), box=document.getElementById("lycrop");
+  box.hidden=!e;
+  if(!e) return;
+  const im=document.getElementById("lycropimg");
+  if(im.dataset.src!==e.psrc){ im.dataset.src=e.psrc; im.src=e.psrc; }
+  lyCropPlace();
+}
+function lyCropPlace(){
+  const e=lyCropEl(); if(!e) return;
+  const v=e.view, m=lyMoves[e.i]||[0,0], p=lyPan[e.i]||[0,0];
+  const bx=(e.box[0]+m[0])*lyScale, by=(e.box[1]+m[1])*lyScale;
+  const bw=(e.box[2]-e.box[0])*lyScale, bh=(e.box[3]-e.box[1])*lyScale;
+  const ox=Math.max(0,Math.min(v.slack[0],v.org[0]+p[0]*v.slack[0]/2));
+  const oy=Math.max(0,Math.min(v.slack[1],v.org[1]+p[1]*v.slack[1]/2));
+  const im=document.getElementById("lycropimg");
+  im.style.width=Math.round(v.full[0]*lyScale)+"px"; im.style.height=Math.round(v.full[1]*lyScale)+"px";
+  im.style.left=Math.round(bx-ox*lyScale)+"px"; im.style.top=Math.round(by-oy*lyScale)+"px";
+  const win=document.getElementById("lycropwin");
+  win.style.left=Math.round(bx)+"px"; win.style.top=Math.round(by)+"px";
+  win.style.width=Math.round(bw)+"px"; win.style.height=Math.round(bh)+"px";
+}
 function lyPanAxis(a,v){ if(lyPrimary==null)return;
   const e=(lyData.elements||[]).find(x=>String(x.i)===String(lyPrimary));
   if(!e||e.op!=="photo")return;
   const sl=e.slack||[0,0]; if(!sl[a])return;
+  lyPush("pan"+lyPrimary);
   const p=(lyPan[lyPrimary]||[0,0]).slice();
   p[a]=Math.max(-1,Math.min(1,(parseFloat(v)||0)/100));
-  lyPan[lyPrimary]=p; lySchedulePreview();
+  lyPan[lyPrimary]=p; lyModeUI(); lyCropPlace(); lySchedulePreview();
 }
 function lyPhotos(d){
   const box=document.getElementById("lyphotos"); box.innerHTML="";
@@ -1088,6 +1155,7 @@ function lyPlace(){
     if(h){h.style.left=Math.round(b.x)+"px"; h.style.top=Math.round(b.y)+"px";
       h.style.width=Math.max(18,Math.round(b.w))+"px"; h.style.height=Math.max(18,Math.round(b.h))+"px";}
   });
+  lyCropPlace();
 }
 function lySyncInputs(){
   const m=lyPrimary!=null?(lyMoves[lyPrimary]||[0,0]):[0,0];
@@ -1096,45 +1164,84 @@ function lySyncInputs(){
   document.getElementById("lyselcount").textContent=lySel.size>1?fill(T["ed.selected"],{n:lySel.size}):"";
   document.querySelectorAll("#lyhandles .lyhandle").forEach(h=>
     h.classList.toggle("on",lySel.has(h.dataset.i)));
-  lyModeUI(); lyZList();
+  lyModeUI(); lyZList(); lyCropUI();
 }
 function lyPick(i){ lySel=new Set(i===""?[]:[String(i)]); lyPrimary=i===""?null:String(i); lySyncInputs(); }
 function lyLive(){ clearTimeout(lyPrevTimer); lyFlat=false; lyApplyMode(); }
 function lySetAxis(a,v){ if(lyPrimary==null)return;
   const cur=(lyMoves[lyPrimary]||[0,0])[a]; const d=Math.round(parseFloat(v)||0)-cur;
+  if(!d) return; lyPush("axis");
   lySel.forEach(i=>{const m=(lyMoves[i]||[0,0]).slice(); m[a]+=d; lyMoves[i]=m;});
   lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview(); }
 function lyNudge(a,d){ if(lyPrimary==null)return;
+  lyPush("nudge");
   const base=(lyMoves[lyPrimary]||[0,0]).slice(); let delta=d;
   if(document.getElementById("lysnap").checked){
     const snap=Math.round((base[a]+d)/8)*8; delta=snap-base[a];
   }
   lySel.forEach(i=>{const m=(lyMoves[i]||[0,0]).slice(); m[a]+=delta; lyMoves[i]=m;});
   lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview(); }
-function lyResetOne(){ lySel.forEach(i=>{lyMoves[i]=[0,0]; lyPan[i]=[0,0];});
+function lyResetOne(){ lyPush("reset1"); lySel.forEach(i=>{lyMoves[i]=[0,0]; lyPan[i]=[0,0];});
   lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview(); }
-function lyResetAll(){ lyMoves={}; lyPan={}; lyZ={};
+function lyResetAll(){ lyPush("resetall"); lyMoves={}; lyPan={}; lyZ={};
   lyReorder(); lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview(); }
 function lyZoom(v){ lyZoomPct=parseInt(v,10)||100; document.getElementById("lyzoomval").textContent=lyZoomPct+"%"; lyRender(); }
 function lyToggleGrid(){ document.getElementById("lygrid").hidden=!document.getElementById("lygridchk").checked; }
+function lyMarqueeHits(x0,y0,x1,y1){
+  const hit=new Set();
+  (lyData?lyData.elements:[]).forEach(el=>{const b=lyBox(el.i); if(!b) return;
+    const cx=b.x+b.w/2, cy=b.y+b.h/2;
+    if(cx>=x0&&cx<=x1&&cy>=y0&&cy<=y1) hit.add(String(el.i));});
+  return hit;
+}
 function lyDrag(ev,i){
   ev.preventDefault();
   i=String(i);
-  if(ev.shiftKey){ if(lySel.has(i)) lySel.delete(i); else lySel.add(i); lyPrimary=lySel.has(i)?i:null; }
-  else { if(!lySel.has(i)) lySel=new Set([i]); lyPrimary=i; }
-  lySyncInputs();
   const h=ev.currentTarget; try{h.setPointerCapture(ev.pointerId);}catch(e){}
   const sx=ev.clientX, sy=ev.clientY, scale=lyScale;
   const el=(lyData.elements||[]).find(x=>String(x.i)===i);
+  if(ev.shiftKey){
+    const baseSel=new Set(lySel);
+    const r=document.getElementById("lycanvas").getBoundingClientRect();
+    const mq=document.getElementById("lymarquee");
+    let ex=sx, ey=sy, marquee=false;
+    const move=e=>{
+      ex=e.clientX; ey=e.clientY;
+      if(!marquee&&Math.hypot(ex-sx,ey-sy)>=6){ marquee=true; mq.hidden=false; }
+      if(marquee){
+        mq.style.left=(Math.min(sx,ex)-r.left)+"px"; mq.style.top=(Math.min(sy,ey)-r.top)+"px";
+        mq.style.width=Math.abs(ex-sx)+"px"; mq.style.height=Math.abs(ey-sy)+"px";
+      }
+    };
+    const up=()=>{
+      h.removeEventListener("pointermove",move); h.removeEventListener("pointerup",up);
+      h.removeEventListener("pointercancel",up); mq.hidden=true;
+      if(!marquee){
+        if(lySel.has(i)) lySel.delete(i); else lySel.add(i);
+        lyPrimary=lySel.has(i)?i:null; lySyncInputs(); return;
+      }
+      const hit=lyMarqueeHits(Math.min(sx,ex)-r.left, Math.min(sy,ey)-r.top,
+                              Math.max(sx,ex)-r.left, Math.max(sy,ey)-r.top);
+      lySel=new Set([...baseSel,...hit]);
+      lyPrimary=[...lySel][0]||null; lySyncInputs();
+    };
+    h.addEventListener("pointermove",move); h.addEventListener("pointerup",up); h.addEventListener("pointercancel",up);
+    return;
+  }
+  if(ev.ctrlKey||ev.metaKey){ if(lySel.has(i)) lySel.delete(i); else lySel.add(i); lyPrimary=lySel.has(i)?i:null; }
+  else { if(!lySel.has(i)) lySel=new Set([i]); lyPrimary=i; }
+  lySyncInputs();
   if(lyMode==="inside"&&el&&el.op==="photo"&&lySel.size===1){
     const sl=el.slack||[0,0];
     const base=(lyPan[i]||[0,0]).slice();
+    let pushed=false;
     const move=e=>{
       const dx=(e.clientX-sx)/scale, dy=(e.clientY-sy)/scale;
+      if(!pushed&&(dx||dy)){ lyPush(); pushed=true; }
       const p=base.slice();
       if(sl[0]) p[0]=Math.max(-1,Math.min(1,base[0]-dx*2/sl[0]));
       if(sl[1]) p[1]=Math.max(-1,Math.min(1,base[1]-dy*2/sl[1]));
-      lyPan[i]=p; lyModeUI(); lySchedulePreview();
+      lyPan[i]=p; lyModeUI(); lyCropPlace();
     };
     const up=()=>{ h.removeEventListener("pointermove",move); h.removeEventListener("pointerup",up);
       h.removeEventListener("pointercancel",up); lyPreview(); };
@@ -1145,8 +1252,10 @@ function lyDrag(ev,i){
   const ids=[...lySel]; if(!ids.length){ lyFlat=true; lyApplyMode(); return; }
   const base={}; ids.forEach(k=>{base[k]=(lyMoves[k]||[0,0]).slice();});
   const snap=document.getElementById("lysnap").checked;
+  let pushed=false;
   const move=e=>{
     let dx=(e.clientX-sx)/scale, dy=(e.clientY-sy)/scale;
+    if(!pushed&&(dx||dy)){ lyPush(); pushed=true; }
     if(snap&&lyPrimary!=null){
       const b=base[lyPrimary]||[0,0];
       dx=Math.round((b[0]+dx)/8)*8-b[0]; dy=Math.round((b[1]+dy)/8)*8-b[1];
@@ -1175,13 +1284,18 @@ document.addEventListener("DOMContentLoaded",()=>{
       cv.removeEventListener("pointercancel",up); mq.hidden=true;
       const x0=Math.min(sx,ex), y0=Math.min(sy,ey), x1=Math.max(sx,ex), y1=Math.max(sy,ey);
       if(x1-x0<4&&y1-y0<4){ if(!e.shiftKey){lySel=new Set(); lyPrimary=null;} lySyncInputs(); return; }
-      const hit=new Set();
-      (lyData?lyData.elements:[]).forEach(el=>{const b=lyBox(el.i); if(!b) return;
-        if(b.x>=x0-2&&b.y>=y0-2&&b.x+b.w<=x1+2&&b.y+b.h<=y1+2) hit.add(String(el.i));});
+      const hit=lyMarqueeHits(x0,y0,x1,y1);
       lySel=e.shiftKey?new Set([...lySel,...hit]):hit;
       lyPrimary=[...lySel][0]||null; lySyncInputs();
     };
     cv.addEventListener("pointermove",move); cv.addEventListener("pointerup",up); cv.addEventListener("pointercancel",up);
+  });
+  document.addEventListener("keydown",ev=>{
+    if(!document.getElementById("layout").open) return;
+    if(!(ev.ctrlKey||ev.metaKey)) return;
+    const k=ev.key.toLowerCase();
+    if(k==="z"){ ev.preventDefault(); if(ev.shiftKey) lyRedo(); else lyUndo(); }
+    else if(k==="y"){ ev.preventDefault(); lyRedo(); }
   });
 });
 function lySchedulePreview(){ clearTimeout(lyPrevTimer); lyPrevTimer=setTimeout(lyPreview,260); }

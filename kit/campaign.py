@@ -385,7 +385,7 @@ def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None):
     st = style_path(root, piece["concept"])
     pp = ctx["photo_path"] or ""
     sig = [os.path.getmtime(p) if os.path.isfile(p) else 0 for p in (sp, st, pp)]
-    sig += [pstyle.get("photo") or "", pp]
+    sig += [pstyle.get("photo") or "", pp, "editor3"]
     meta_p = os.path.join(d, "meta.json")
     meta = {}
     if os.path.isfile(meta_p):
@@ -406,7 +406,13 @@ def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None):
             box = (tr.get("elements") or [e])[0]["box"]
             el = {"i": e["i"], "op": e["op"], "label": e["label"], "box": box}
             if e["op"] == "photo":
-                el["slack"] = _photo_slack(ctx, layers, units[e["i"]])
+                view = _photo_view(ctx, layers, units[e["i"]])
+                if view:
+                    el["slack"] = view["slack"]
+                    el["view"] = view
+                    if pp:
+                        el["psrc"] = "/img?path=" + quote(
+                            os.path.relpath(pp, root).replace("\\", "/"), safe="")
             elements.append(el)
         with open(meta_p, "w", encoding="utf-8") as f:
             json.dump({"sig": sig, "elements": elements}, f)
@@ -437,8 +443,9 @@ def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None):
             "photoOverride": pstyle.get("photo") or ""}
 
 
-def _photo_slack(ctx, layers, unit):
-    """Source pixels available to pan the active photo of a unit inside its frame."""
+def _photo_view(ctx, layers, unit):
+    """Crop geometry of the active photo of a unit, in frame pixels: the scaled source
+    size (full), the unpanned crop origin (org) and the pan slack per axis (slack)."""
     geo = ctx["geo"]
     brand = ctx["brand"]
     logo_w = logo_h = 0
@@ -455,6 +462,8 @@ def _photo_slack(ctx, layers, unit):
     _, spec_vars = render._layers(ctx["spec"], geo)
     for name, expr in spec_vars.items():
         v[name] = render.evaluate(expr, v)
+    img = ctx["photo"]
+    fx = ctx["fx"]
     for li in sorted(unit):
         lj = layers[li]
         if lj.get("op") != "photo":
@@ -463,11 +472,32 @@ def _photo_slack(ctx, layers, unit):
             continue
         size = lj.get("size") or [v["w"], v["h"]]
         pw, ph = round(render.evaluate(size[0], v)), round(render.evaluate(size[1], v))
-        sx, sy = P.pan_slack(ctx["photo"], pw, ph, lj.get("fit", "cover"),
-                             zoom=lj.get("zoom", 0.74),
-                             zoom_s=render.evaluate(lj.get("zoom_s", 1), v))
-        return [max(0, round(sx)), max(0, round(sy))]
-    return [0, 0]
+        fit = lj.get("fit", "cover")
+        if fit == "closeup":
+            ch = img.height * lj.get("zoom", 0.74)
+            cw = ch * pw / ph
+            if cw > img.width:
+                cw, ch = img.width, img.width * ph / pw
+            k = pw / cw
+            ox = min(max(fx * img.width - lj.get("fx_at", 0.5) * cw, 0), img.width - cw)
+            oy = min(max(lj.get("face_y", 0.27) * img.height - lj.get("face_at", 0.38) * ch, 0),
+                     img.height - ch)
+            return {"full": [round(img.width * k), round(img.height * k)],
+                    "org": [round(ox * k), round(oy * k)],
+                    "slack": [max(0, round((img.width - cw) * k)),
+                              max(0, round((img.height - ch) * k))]}
+        ratio = max(pw / img.width, ph / img.height)
+        if fit == "subject":
+            ratio *= max(1.0, render.evaluate(lj.get("zoom_s", 1), v))
+        sw, sh = round(img.width * ratio), round(img.height * ratio)
+        if fit == "subject":
+            ox = max(0, min(round(fx * sw - lj.get("subject_at", 0.5) * pw), sw - pw))
+            oy = max(0, min(round((sh - ph) * render.evaluate(lj.get("y_bias", 0.15), v)), sh - ph))
+        else:
+            ox, oy = (sw - pw) // 2, (sh - ph) // 2
+        return {"full": [sw, sh], "org": [ox, oy],
+                "slack": [max(0, sw - pw), max(0, sh - ph)]}
+    return None
 
 
 MAX_REF = 15 * 1024 * 1024
