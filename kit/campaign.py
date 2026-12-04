@@ -213,6 +213,67 @@ def piece_style(style, piece_id):
     return (style.get("pieces") or {}).get(piece_id) or {}
 
 
+def _read_state(root):
+    p = os.path.join(root, "state.json")
+    if not os.path.isfile(p):
+        return {}
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def set_piece_move(root, piece_id, move):
+    """Persist per-piece element offsets (layer index -> [dx, dy]) from the layout editor.
+    Empty move clears the override. Stored under pieces[pid].move so the next render of
+    that piece applies it; the concept's other pieces are untouched."""
+    piece = next((p for p in _read_state(root).get("pieces") or []
+                  if p.get("id") == piece_id), None)
+    if piece is None:
+        raise ValueError(piece_id)
+    concept = piece["concept"]
+    style = load_style(root, concept)
+    pm = style.setdefault("pieces", {}).setdefault(piece_id, {})
+    if move:
+        pm["move"] = {int(k): [round(float(v[0])), round(float(v[1]))] for k, v in move.items()}
+    else:
+        pm.pop("move", None)
+        if not pm:
+            style["pieces"].pop(piece_id, None)
+        if not style.get("pieces"):
+            style.pop("pieces", None)
+    save_style(root, concept, style)
+    return concept
+
+
+def piece_layout(root, piece_id):
+    """Re-render one piece in place and return its movable elements (layer index, op,
+    label, pixel box) plus the current offsets — what the layout editor draws handles on.
+    Approval status is preserved: repositioning is not a re-approval."""
+    camp = load_campaign(root)
+    brand = brand_for(camp)
+    piece = next((p for p in _read_state(root).get("pieces") or []
+                  if p.get("id") == piece_id), None)
+    if piece is None:
+        raise ValueError(piece_id)
+    keep = {k: piece[k] for k in ("status", "delivered", "delivery_path", "note",
+                                  "updated_at", "updated_by", "decided_at") if k in piece}
+    traces = {}
+    run(camp, brand, only_ids=[piece_id], traces=traces)
+    state = _read_state(root)
+    for p in state.get("pieces") or []:
+        if p.get("id") == piece_id:
+            p.update(keep)
+    with open(os.path.join(root, "state.json"), "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2, ensure_ascii=False)
+    sync_requests(root, state)
+    tr = traces.get(piece_id) or {}
+    geo = formats.geometry(piece["format"], brand)
+    move = piece_style(load_style(root, piece["concept"]), piece_id).get("move") or {}
+    elements = [e for e in tr.get("elements") or [] if e.get("i") is not None]
+    return {"id": piece_id, "concept": piece["concept"], "format": piece["format"],
+            "w": geo["w"], "h": geo["h"], "path": piece["path"],
+            "elements": elements, "move": move}
+
+
 MAX_REF = 15 * 1024 * 1024
 REF_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf")
 
@@ -279,7 +340,7 @@ def styled_brand(brand, style):
 
 
 def run(campaign, brand=None, only_concepts=None, only_formats=None, limit=None, dry=False,
-        only_ids=None):
+        only_ids=None, traces=None):
     """Render the whole matrix. Returns the state the local UI consumes.
 
     `only_ids` restricts to the exact piece(s) — used in step 6 for the agent to recreate
@@ -343,7 +404,10 @@ def run(campaign, brand=None, only_concepts=None, only_formats=None, limit=None,
                 if pstyle:
                     pbrands.append(cb)
                 img = render.render(spec, cb, geo, photo=c_photo, fx=c_fx, logo=logo,
-                                    copy=merged, extra=extra, trace=trace)
+                                    copy=merged, extra=extra, trace=trace,
+                                    move=pstyle.get("move"))
+                if traces is not None:
+                    traces[name] = trace
                 findings = compliance.run(img, trace, cb)
                 rel = os.path.join(concept, f"{name}.png")
                 entry = {"id": name, "path": rel, "concept": concept, "format": fmt,

@@ -141,6 +141,40 @@ dialog{border:1px solid var(--line);background:var(--surface);color:var(--ink);b
 dialog img{max-width:88vw;max-height:82vh;display:block;border-radius:8px}
 dialog#zoom img{max-height:74vh}
 .zoombar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px 4px 4px}
+.layoutdlg{max-width:min(1180px,96vw);width:min(1180px,96vw);padding:0;border:1px solid var(--line);box-shadow:0 24px 70px rgba(12,34,68,.32)}
+.lyhead{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fff,#f7f9fc)}
+.lyhead h3{margin:0;font-size:17px}
+.lyhint{margin:0;padding:10px 18px 0;font-size:13px}
+.lybody{display:grid;grid-template-columns:1fr 300px;max-height:78vh}
+.lystage{position:relative;overflow:auto;display:grid;place-items:center;padding:14px;min-height:320px;background:radial-gradient(120% 120% at 50% 0%,#eef2f7,#e3e8ef)}
+.lycanvas{position:relative;box-shadow:0 8px 30px rgba(16,24,32,.22);border-radius:6px;overflow:hidden;background:#fff}
+.lycanvas img{display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:fill;user-select:none;-webkit-user-drag:none}
+.lygrid{position:absolute;inset:0;pointer-events:none}
+.lyhandles{position:absolute;inset:0}
+.lyhandle{position:absolute;border:1.5px dashed var(--accent);border-radius:4px;background:rgba(11,107,203,.08);cursor:grab;touch-action:none}
+.lyhandle:hover{background:rgba(11,107,203,.16)}
+.lyhandle.on{border-style:solid;background:rgba(11,107,203,.18);box-shadow:0 0 0 2px rgba(11,107,203,.25)}
+.lyhandle:active{cursor:grabbing}
+.lytag{position:absolute;top:-9px;left:-1px;font-size:9px;line-height:1.4;padding:0 4px;border-radius:4px;background:var(--accent);color:#fff;letter-spacing:.03em;text-transform:uppercase;pointer-events:none}
+.lypanel{border-left:1px solid var(--line);padding:14px 16px;overflow:auto;display:grid;gap:8px;align-content:start;background:#fbfcfd}
+.lypanel .stylelabel{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.lypanel select{min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;font-size:14px;color:var(--ink);width:100%}
+.lyrow{display:flex;gap:10px;align-items:center}
+.lyaxis{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mut);flex:1}
+.lyaxis input{width:100%;min-height:34px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;font-size:14px;color:var(--ink)}
+.lynudge{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.lynudge .btn{min-height:32px;padding:4px 0;justify-content:center;font-size:12px}
+.lychk{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink);cursor:pointer}
+.lychk input{width:16px;height:16px;accent-color:var(--accent)}
+.lyzoomrow input[type=range]{flex:1;accent-color:var(--accent)}
+.lyactions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
+.lyactions .btn{justify-content:center}
+#lymsg{min-height:18px}
+.lystage::-webkit-scrollbar,.lypanel::-webkit-scrollbar{width:10px;height:10px}
+.lystage::-webkit-scrollbar-track,.lypanel::-webkit-scrollbar-track{background:#e9edf2}
+.lystage::-webkit-scrollbar-thumb,.lypanel::-webkit-scrollbar-thumb{background:#b9c4d0;border-radius:8px;border:2px solid #e9edf2}
+.lystage::-webkit-scrollbar-thumb:hover,.lypanel::-webkit-scrollbar-thumb:hover{background:var(--accent)}
+@media (max-width:820px){.lybody{grid-template-columns:1fr;max-height:none}.lypanel{border-left:0;border-top:1px solid var(--line)}.lystage{max-height:52vh}}
 dialog#rulealarm{max-width:min(720px,94vw);padding:0;border:2px solid var(--accent);
  box-shadow:0 18px 60px rgba(12,34,68,.3)}
 .rulebody{padding:18px 20px 16px}
@@ -558,7 +592,61 @@ def review_page():
 <button class="btn ok" onclick="zoomAct('approved')">{i18n.t('rv.js.approve')}</button>
 <button class="btn no" onclick="zoomAct('rejected')">{i18n.t('rv.js.reject')}</button>
 <button class="btn" onclick="zoomAct('redo')">{i18n.t('rv.js.redo')}</button>
+<button class="btn" id="zoomlayout" onclick="zoomLayout()">{i18n.t('rv.js.editlayout')}</button>
 </div></dialog>
+<dialog id="layout" class="layoutdlg">
+<div class="lyhead">
+<div><h3>{i18n.t('rv.js.ed.title')}</h3><p class="meta" id="lysub"></p></div>
+<span class="sp"></span>
+<button class="btn" onclick="closeLayout()">✕ {i18n.t('rv.js.ed.close')}</button>
+</div>
+<p class="desc lyhint">{i18n.t('rv.js.ed.hint')}</p>
+<div class="lybody">
+<div class="lystage" id="lystage">
+<div class="lycanvas" id="lycanvas">
+<img id="lyimg" alt="">
+<div class="lygrid" id="lygrid" hidden></div>
+<div class="lyhandles" id="lyhandles"></div>
+</div>
+</div>
+<aside class="lypanel">
+<label class="stylelabel" for="lyselect">{i18n.t('rv.js.ed.elements')}</label>
+<select id="lyselect" onchange="lyPick(this.value)"></select>
+<p class="meta">{i18n.t('rv.js.ed.offset')}</p>
+<div class="lyrow">
+<label class="lyaxis">X <input type="number" id="lyx" step="1" onchange="lySetAxis(0,this.value)"></label>
+<label class="lyaxis">Y <input type="number" id="lyy" step="1" onchange="lySetAxis(1,this.value)"></label>
+</div>
+<p class="meta">{i18n.t('rv.js.ed.nudge')}</p>
+<div class="lynudge">
+<button class="btn" onclick="lyNudge(0,-10)">←10</button>
+<button class="btn" onclick="lyNudge(0,-1)">←1</button>
+<button class="btn" onclick="lyNudge(0,1)">1→</button>
+<button class="btn" onclick="lyNudge(0,10)">10→</button>
+</div>
+<div class="lynudge">
+<button class="btn" onclick="lyNudge(1,-10)">↑10</button>
+<button class="btn" onclick="lyNudge(1,-1)">↑1</button>
+<button class="btn" onclick="lyNudge(1,1)">1↓</button>
+<button class="btn" onclick="lyNudge(1,10)">10↓</button>
+</div>
+<label class="lychk"><input type="checkbox" id="lysnap" onchange="lyRender()"> {i18n.t('rv.js.ed.snap')}</label>
+<label class="lychk"><input type="checkbox" id="lygridchk" onchange="lyToggleGrid()"> {i18n.t('rv.js.ed.grid')}</label>
+<div class="lyrow lyzoomrow"><span class="meta">{i18n.t('rv.js.ed.zoom')}</span>
+<input type="range" id="lyzoom" min="40" max="160" value="100" oninput="lyZoom(this.value)">
+<span class="meta" id="lyzoomval">100%</span></div>
+<div class="lyactions">
+<button class="btn" onclick="lyResetOne()">{i18n.t('rv.js.ed.resetone')}</button>
+<button class="btn" onclick="lyResetAll()">{i18n.t('rv.js.ed.resetall')}</button>
+</div>
+<div class="lyactions">
+<button class="btn primary" id="lysave" onclick="lySave()">{i18n.t('rv.js.ed.save')}</button>
+<a class="btn" id="lyexport" download>{i18n.t('rv.js.ed.export')}</a>
+</div>
+<p class="meta" id="lymsg"></p>
+</aside>
+</div>
+</dialog>
 """ + _modal() + _rule_alarm("rv.js") + _provider_alarm() + _JS_UTIL + _flow_js("visual", "review") + _inject("rv.js") + _provider_inject() + _RULE_JS + """
 <script>
 let state=null, filter="working", cfilter="all", lastState="", styleOpen=false, styleConcept=null, seenBefore=null, sel=new Set();
@@ -760,7 +848,7 @@ function draw(){
         <div class="row">
           <button class="btn ok" onclick="decide('${p.id}','approved')">${T.approve}</button>
           <button class="btn no" onclick="decide('${p.id}','rejected')">${T.reject}</button>
-          <button class="btn" onclick="regen('${p.id}')">${T.redo}</button></div>
+          <button class="btn" onclick="regen('${p.id}')">${T.redo}</button>${isVid?"":`<button class="btn" onclick="openLayout('${jsq(p.id)}')">${T.editlayout}</button>`}</div>
         ${finds?`<ul class="findings">${finds}</ul>`:""}
       </div></div>`;
   }).join("");
@@ -768,7 +856,11 @@ function draw(){
 let zoomId=null;
 function zoom(u,id){const i=document.getElementById("zoomimg");
   i.onerror=()=>{document.getElementById("zoom").close();notify(T.zoomfail);};
-  zoomId=id;i.src=u;document.getElementById("zoom").showModal();}
+  zoomId=id;i.src=u;
+  const pc=state&&state.pieces.find(p=>p.id===id);
+  document.getElementById("zoomlayout").style.display=(pc&&pc.kind==="video")?"none":"";
+  document.getElementById("zoom").showModal();}
+function zoomLayout(){const id=zoomId;document.getElementById("zoom").close();zoomId=null;if(id)openLayout(id);}
 function zoomAct(status){document.getElementById("zoom").close();
   const id=zoomId;zoomId=null;
   if(status==="redo")regen(id);else decide(id,status);}
@@ -786,6 +878,113 @@ async function regen(id){
   await load();
   notify(T.regentoast);
 }
+let lyId=null, lyData=null, lyMoves={}, lySel=null, lyScale=1, lyZoomPct=100;
+async function openLayout(id){
+  lyId=id; lyData=null; lyMoves={}; lySel=null; lyZoomPct=100;
+  document.getElementById("lyzoom").value=100; document.getElementById("lyzoomval").textContent="100%";
+  document.getElementById("lymsg").textContent=T["ed.loading"];
+  document.getElementById("lysub").textContent=id;
+  document.getElementById("lyhandles").innerHTML="";
+  document.getElementById("lyselect").innerHTML="";
+  document.getElementById("layout").showModal();
+  const {ok,j}=await pj("/piece-layout",{method:"POST",body:JSON.stringify({id})});
+  if(!ok){document.getElementById("lymsg").textContent=j.error||T["ed.failed"];return;}
+  lyInit(j);
+}
+function lyInit(d){
+  lyData=d; lyMoves={}; for(const k in (d.move||{})) lyMoves[k]=d.move[k].slice();
+  const els=d.elements||[];
+  lySel=els.length?String(els[0].i):null;
+  document.getElementById("lysub").textContent=d.concept+" · "+d.format+" · "+d.w+"×"+d.h;
+  document.getElementById("lyselect").innerHTML=els.length
+    ? els.map(e=>`<option value="${e.i}">${esc(e.label||e.op)} · ${e.op}</option>`).join("")
+    : `<option value="">${T["ed.none"]}</option>`;
+  const url="/img?path="+encodeURIComponent("out/"+d.path)+"&v="+Date.now();
+  const img=document.getElementById("lyimg"); img.src=url;
+  const ex=document.getElementById("lyexport"); ex.href=url; ex.setAttribute("download",d.id+".png");
+  document.getElementById("lysave").disabled=!els.length;
+  document.getElementById("lymsg").textContent=els.length?"":T["ed.none"];
+  img.onload=lyRender; if(img.complete) lyRender();
+}
+function lyRender(){
+  if(!lyData) return;
+  const d=lyData, stage=document.getElementById("lystage");
+  const maxW=Math.max(120,stage.clientWidth-28), maxH=Math.max(120,stage.clientHeight-28);
+  const fit=Math.min(maxW/d.w, maxH/d.h, 1);
+  lyScale=fit*(lyZoomPct/100);
+  const cw=Math.round(d.w*lyScale), ch=Math.round(d.h*lyScale);
+  const cv=document.getElementById("lycanvas"); cv.style.width=cw+"px"; cv.style.height=ch+"px";
+  const img=document.getElementById("lyimg"); img.style.width=cw+"px"; img.style.height=ch+"px";
+  const grid=document.getElementById("lygrid"); const step=Math.max(4,Math.round(8*lyScale));
+  grid.style.backgroundImage=`linear-gradient(to right,rgba(11,107,203,.16) 1px,transparent 1px),linear-gradient(to bottom,rgba(11,107,203,.16) 1px,transparent 1px)`;
+  grid.style.backgroundSize=step+"px "+step+"px";
+  const box=document.getElementById("lyhandles"); box.innerHTML="";
+  (d.elements||[]).forEach(e=>{
+    const h=document.createElement("div");
+    h.className="lyhandle"+(String(e.i)===String(lySel)?" on":""); h.dataset.i=e.i;
+    h.innerHTML=`<span class="lytag">${esc(e.op)}</span>`;
+    h.addEventListener("pointerdown",ev=>lyDrag(ev,e.i));
+    box.appendChild(h); lyPositionHandle(e.i);
+  });
+  lySyncInputs();
+}
+function lyHandleBox(i){
+  const d=lyData, e=(d.elements||[]).find(x=>String(x.i)===String(i)); if(!e) return null;
+  const sm=(d.move||{})[i]||[0,0], cm=lyMoves[i]||[0,0];
+  return {x:(e.box[0]+(cm[0]-sm[0]))*lyScale, y:(e.box[1]+(cm[1]-sm[1]))*lyScale,
+          w:(e.box[2]-e.box[0])*lyScale, h:(e.box[3]-e.box[1])*lyScale};
+}
+function lyPositionHandle(i){
+  const h=document.querySelector('#lyhandles .lyhandle[data-i="'+i+'"]'); const b=lyHandleBox(i);
+  if(!h||!b) return;
+  h.style.left=Math.round(b.x)+"px"; h.style.top=Math.round(b.y)+"px";
+  h.style.width=Math.max(18,Math.round(b.w))+"px"; h.style.height=Math.max(18,Math.round(b.h))+"px";
+}
+function lySyncInputs(){
+  const m=lySel!=null?(lyMoves[lySel]||[0,0]):[0,0];
+  document.getElementById("lyx").value=m[0]; document.getElementById("lyy").value=m[1];
+  document.getElementById("lyselect").value=lySel==null?"":lySel;
+  document.querySelectorAll("#lyhandles .lyhandle").forEach(h=>
+    h.classList.toggle("on",h.dataset.i===String(lySel)));
+}
+function lyPick(i){ lySel=i===""?null:String(i); lySyncInputs(); }
+function lySetAxis(a,v){ if(lySel==null)return; const m=(lyMoves[lySel]||[0,0]).slice();
+  m[a]=Math.round(parseFloat(v)||0); lyMoves[lySel]=m; lyPositionHandle(lySel); lySyncInputs(); }
+function lyNudge(a,d){ if(lySel==null)return; const m=(lyMoves[lySel]||[0,0]).slice();
+  m[a]+=d; if(document.getElementById("lysnap").checked) m[a]=Math.round(m[a]/8)*8;
+  lyMoves[lySel]=m; lyPositionHandle(lySel); lySyncInputs(); }
+function lyResetOne(){ if(lySel==null)return; lyMoves[lySel]=[0,0]; lyPositionHandle(lySel); lySyncInputs(); }
+function lyResetAll(){ lyMoves={}; lyRender(); }
+function lyZoom(v){ lyZoomPct=parseInt(v,10)||100; document.getElementById("lyzoomval").textContent=lyZoomPct+"%"; lyRender(); }
+function lyToggleGrid(){ document.getElementById("lygrid").hidden=!document.getElementById("lygridchk").checked; }
+function lyDrag(ev,i){
+  ev.preventDefault(); lySel=String(i); lySyncInputs();
+  const h=ev.currentTarget; try{h.setPointerCapture(ev.pointerId);}catch(e){}
+  const sx=ev.clientX, sy=ev.clientY, scale=lyScale;
+  const sm=(lyData.move||{})[i]||[0,0];
+  const base=(lyMoves[i]||sm).slice();
+  const snap=document.getElementById("lysnap").checked;
+  const move=e=>{
+    let nx=base[0]+(e.clientX-sx)/scale, ny=base[1]+(e.clientY-sy)/scale;
+    if(snap){nx=Math.round(nx/8)*8;ny=Math.round(ny/8)*8;}
+    lyMoves[i]=[Math.round(nx),Math.round(ny)]; lyPositionHandle(i); lySyncInputs();
+  };
+  const up=()=>{ h.removeEventListener("pointermove",move); h.removeEventListener("pointerup",up);
+    h.removeEventListener("pointercancel",up); };
+  h.addEventListener("pointermove",move); h.addEventListener("pointerup",up); h.addEventListener("pointercancel",up);
+}
+async function lySave(){
+  if(!lyId) return;
+  const btn=document.getElementById("lysave"); btn.disabled=true;
+  document.getElementById("lymsg").textContent=T["ed.saving"];
+  const {ok,j}=await pj("/piece-move",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves})});
+  btn.disabled=false;
+  if(!ok){document.getElementById("lymsg").textContent=j.error||T["ed.failed"];return;}
+  const n=Object.keys(lyMoves).filter(k=>lyMoves[k][0]||lyMoves[k][1]).length;
+  lyInit(j); document.getElementById("lymsg").textContent=T["ed.saved"];
+  notify(fill(T["ed.moved"],{n})); load();
+}
+function closeLayout(){ document.getElementById("layout").close(); }
 async function continueBatch(){
   const {ok,j}=await pj("/continue",{method:"POST",body:"{}"});
   if(!ok){await tell(j.error||T.failed);return;}
@@ -1708,6 +1907,29 @@ class Handler(BaseHTTPRequestHandler):
                 batch = campaign.sync_requests(self.root, state)
             self._send(200, {"ok": True, "concept": concept, "count": count,
                              "queued": len(batch)})
+        elif self.path in ("/piece-layout", "/piece-move"):
+            pid = payload.get("id", "")
+            if self.path == "/piece-move":
+                raw = payload.get("move") or {}
+                if not isinstance(raw, dict):
+                    return self._send(400, {"error": "bad move"})
+                try:
+                    move = {int(k): [float(v[0]), float(v[1])] for k, v in raw.items()
+                            if isinstance(v, (list, tuple)) and len(v) == 2}
+                    if len(move) != len(raw):
+                        raise ValueError
+                except (ValueError, TypeError):
+                    return self._send(400, {"error": "bad move"})
+            try:
+                with _STATE_LOCK:
+                    if self.path == "/piece-move":
+                        campaign.set_piece_move(self.root, pid, move)
+                    layout = campaign.piece_layout(self.root, pid)
+            except ValueError:
+                return self._send(400, {"error": i18n.t("rv.err.piece", id=pid)})
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
+            self._send(200, layout)
         elif self.path == "/continue":
             if not os.path.isfile(state_path):
                 return self._send(400, {"error": i18n.t("rv.err.nostate")})

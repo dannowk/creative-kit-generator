@@ -89,7 +89,7 @@ def _ref(value, ctx):
 
 
 def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=None, trace=None,
-           transparent=False):
+           transparent=False, move=None):
     """Render one piece. `photo` is the already-opened image; `fx` the subject center (0..1).
 
     If `trace` is a dict, it receives the face box and the rectangles of each element —
@@ -97,8 +97,12 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
 
     `transparent=True` returns only brand/text over transparent RGBA (video overlay):
     skips background/image ops and does not flatten to RGB.
+
+    `move` maps a layer index to an (dx, dy) pixel offset applied to that layer's position —
+    the per-piece layout editor writes these, so a drag survives the next re-render.
     """
     copy = copy or {}
+    move = move or {}
     trace = trace if trace is not None else {}
     trace.setdefault("elements", [])
     ctx = {"copy": copy, **(extra or {})}
@@ -124,19 +128,24 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
          "ratio": h / w, "ar": w / h,
          "pi": 3.141592653589793, "true": 1, "false": 0}
 
+    idx = 0
+
     def pos(expr, default=(0, 0)):
         if expr is None:
-            return default
-        if isinstance(expr, str):
+            base = default
+        elif isinstance(expr, str):
             named = {"margin": (v["m"], v["m"]),
                      "top_left": (v["m"], v["top"]),
                      "bottom_left": (v["m"], v["bottom"]),
                      "bottom_right": (w - v["m"] - logo_w, v["bottom"] - logo_h),
                      "center": (w / 2, h / 2)}
-            if expr in named:
-                return named[expr]
-            raise ValueError(f"Unknown named position: {expr}")
-        return tuple(evaluate(x, v) for x in expr)
+            if expr not in named:
+                raise ValueError(f"Unknown named position: {expr}")
+            base = named[expr]
+        else:
+            base = tuple(evaluate(x, v) for x in expr)
+        dx, dy = move.get(idx, (0, 0))
+        return (base[0] + dx, base[1] + dy)
 
     def surface_for(layer):
         if transparent:
@@ -147,7 +156,8 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
     for name, expr in spec_vars.items():
         v[name] = evaluate(expr, v)
 
-    for layer in layers:
+    for li, layer in enumerate(layers):
+        idx = li
         op = layer.get("op")
         if op is None:
             continue
@@ -312,7 +322,7 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
                     P.chip_icon(pd, cx + r, cy, r, ic, glyphs[i])
                     pd.text((cx + 2 * r + fs * 0.4, cy), lab, font=font, fill=tc, anchor="lm")
             canvas.alpha_composite(panel, (round(at[0]), round(at[1])))
-            trace["elements"].append({"op": "card",
+            trace["elements"].append({"i": li, "op": "card", "label": "Card",
                                       "box": (at[0], at[1], at[0] + cw, at[1] + ch)})
 
         elif op == "badge":
@@ -341,7 +351,7 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
                 od.text((d / 2, y), l, font=f, fill=tc, anchor="ms")
                 y += lead
             canvas.alpha_composite(ov, (round(at[0]), round(at[1])))
-            trace["elements"].append({"op": "badge",
+            trace["elements"].append({"i": li, "op": "badge", "label": str(text)[:48] or "Badge",
                                       "box": (at[0], at[1], at[0] + d, at[1] + d)})
 
         elif op == "pill":
@@ -363,7 +373,7 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             od.text((pw / 2, ph / 2), label, font=font,
                     fill=brand.color(layer.get("text_color", "white")), anchor="mm")
             canvas.alpha_composite(ov, (round(at[0]), round(at[1])))
-            trace["elements"].append({"op": "pill",
+            trace["elements"].append({"i": li, "op": "pill", "label": str(label)[:48] or "Pill",
                                       "box": (at[0], at[1], at[0] + pw, at[1] + ph)})
 
         elif op == "logo":
@@ -376,7 +386,7 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             canvas = canvas.convert("RGBA")
             at = pos(layer.get("at", "bottom_right"))
             canvas.alpha_composite(small, (round(at[0]), round(at[1])))
-            trace["elements"].append({"op": "logo",
+            trace["elements"].append({"i": li, "op": "logo", "label": "Logo",
                                       "box": (at[0], at[1], at[0] + small.width, at[1] + small.height)})
 
         elif op == "text":
@@ -409,29 +419,38 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
                               accent=brand.color(layer.get("accent", "accent")),
                               min_size=layer.get("min_size", 14), max_lines=layer.get("max_lines", 4),
                               metrics=metrics)
-            trace["elements"].append({"op": "text", "box": (at[0], top, at[0] + width, at[1]),
+            trace["elements"].append({"i": li, "op": "text", "label": str(text)[:48] or "Text",
+                                      "box": (at[0], top, at[0] + width, at[1]),
                                       "text": text, "color": text_color, "under": under,
                                       "size": metrics.get("size", size)})
 
         elif op == "kicker":
             canvas = canvas.convert("RGBA")
             at = pos(layer.get("at", ["m", "top"]))
-            P.kicker(canvas, at[0], at[1], _ref(layer.get("ref"), ctx),
-                     evaluate(layer.get("size", "round(scale*0.026)"), v),
+            ktext = _ref(layer.get("ref"), ctx)
+            ksize = evaluate(layer.get("size", "round(scale*0.026)"), v)
+            P.kicker(canvas, at[0], at[1], ktext, ksize,
                      brand.fonts.spec(layer.get("font", "text")),
                      color=brand.color(layer.get("color", "white")),
                      accent=brand.color(layer.get("accent", "accent")),
                      anchor=layer.get("anchor", "l"), dot=layer.get("dot", True))
+            kw = P.ft(brand.fonts.spec(layer.get("font", "text")), round(ksize)).getlength(str(ktext).upper()) + ksize
+            trace["elements"].append({"i": li, "op": "kicker", "label": str(ktext)[:48] or "Kicker",
+                                      "box": (at[0], at[1] - ksize, at[0] + kw, at[1] + ksize * 0.4)})
 
         elif op == "cta":
             canvas = canvas.convert("RGBA")
             at = pos(layer.get("at", ["m", "bottom"]))
-            P.cta_text(canvas, at[0], at[1], evaluate(layer.get("size", "round(scale*0.034)"), v),
-                       _ref(layer.get("ref", "cta"), ctx), brand.fonts.spec(layer.get("font", "text")),
+            ctext = _ref(layer.get("ref", "cta"), ctx)
+            csize = evaluate(layer.get("size", "round(scale*0.034)"), v)
+            P.cta_text(canvas, at[0], at[1], csize, ctext, brand.fonts.spec(layer.get("font", "text")),
                        color=brand.color(layer.get("color", "white")),
                        accent=brand.color(layer.get("accent", "accent")),
                        align=layer.get("align", "l"), arrow=layer.get("arrow", "→"),
                        underline=layer.get("underline", True))
+            cw = P.ft(brand.fonts.spec(layer.get("font", "text")), round(csize)).getlength(str(ctext)) + csize * 1.5
+            trace["elements"].append({"i": li, "op": "cta", "label": str(ctext)[:48] or "CTA",
+                                      "box": (at[0], at[1] - csize, at[0] + cw, at[1] + csize * 0.4)})
 
         elif op == "tracked":
             from PIL import ImageDraw
@@ -442,9 +461,13 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             if layer.get("upper", True):
                 text = text.upper()
             font = P.ft(brand.fonts.spec(layer.get("font", "text")), size)
+            track = evaluate(layer.get("track", "scale*0.004"), v)
             P.tracked(ImageDraw.Draw(canvas), at, text, font,
                       brand.color(layer.get("color", "white")),
-                      evaluate(layer.get("track", "scale*0.004"), v), layer.get("anchor", "l"))
+                      track, layer.get("anchor", "l"))
+            tw = sum(font.getlength(c) for c in text) + track * max(0, len(text) - 1)
+            trace["elements"].append({"i": li, "op": "tracked", "label": str(text)[:48] or "Tracked",
+                                      "box": (at[0], at[1] - size, at[0] + tw, at[1] + size * 0.3)})
 
         else:
             raise ValueError(f"unknown op in spec '{spec.get('id')}': {op}")
