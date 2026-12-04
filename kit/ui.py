@@ -995,11 +995,13 @@ function lyBox(i){
           w:(e.box[2]-e.box[0])*lyScale, h:(e.box[3]-e.box[1])*lyScale};
 }
 function lyPlace(){
+  const cv=document.getElementById("lycanvas");
   (lyData.elements||[]).forEach(e=>{
     const b=lyBox(e.i); if(!b) return;
     const im=document.querySelector('#lyels .lyel[data-i="'+e.i+'"]');
-    if(im){im.style.left=Math.round(b.x)+"px"; im.style.top=Math.round(b.y)+"px";
-      im.style.width=Math.round(b.w)+"px"; im.style.height=Math.round(b.h)+"px";}
+    if(im){const m=lyMoves[e.i]||[0,0];
+      im.style.left=Math.round(m[0]*lyScale)+"px"; im.style.top=Math.round(m[1]*lyScale)+"px";
+      im.style.width=cv.style.width; im.style.height=cv.style.height;}
     const h=document.querySelector('#lyhandles .lyhandle[data-i="'+e.i+'"]');
     if(h){h.style.left=Math.round(b.x)+"px"; h.style.top=Math.round(b.y)+"px";
       h.style.width=Math.max(18,Math.round(b.w))+"px"; h.style.height=Math.max(18,Math.round(b.h))+"px";}
