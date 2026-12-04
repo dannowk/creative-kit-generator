@@ -181,6 +181,18 @@ dialog#zoom img{max-height:74vh}
 .lyaxis input{width:100%;min-height:34px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;font-size:14px;color:var(--ink)}
 .lynudge{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .lynudge .btn{min-height:32px;padding:4px 0;justify-content:center;font-size:12px}
+.lyseg{display:flex;gap:6px;margin:2px 0}
+.lyseg button{flex:1;min-height:32px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:12.5px;color:var(--mut);cursor:pointer}
+.lyseg button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.lyzlist{display:grid;gap:4px;max-height:190px;overflow:auto;padding-right:2px}
+.lyzrow{display:flex;gap:4px;align-items:center}
+.lyzname{flex:1;text-align:left;min-height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:7px;background:#fff;font-size:12px;color:var(--ink);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lyzrow.on .lyzname{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.lyzbtn{min-height:28px;padding:0 7px;font-size:11px}
+.lyzlist::-webkit-scrollbar{width:8px}
+.lyzlist::-webkit-scrollbar-track{background:#e9edf2}
+.lyzlist::-webkit-scrollbar-thumb{background:#b9c4d0;border-radius:8px}
+.lyzlist::-webkit-scrollbar-thumb:hover{background:var(--accent)}
 .lychk{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink);cursor:pointer}
 .lychk input{width:16px;height:16px;accent-color:var(--accent)}
 .lyzoomrow input[type=range]{flex:1;accent-color:var(--accent)}
@@ -651,6 +663,18 @@ def review_page():
 <button class="btn" onclick="lyNudge(1,1)">1↓</button>
 <button class="btn" onclick="lyNudge(1,10)">10↓</button>
 </div>
+<div class="lyseg" id="lymodeseg" hidden>
+<button type="button" id="lymodeframe" class="on" onclick="lySetMode('frame')">{i18n.t('rv.js.ed.frame')}</button>
+<button type="button" id="lymodeinside" onclick="lySetMode('inside')">{i18n.t('rv.js.ed.inside')}</button>
+</div>
+<p class="meta lybghint" id="lypanhint" hidden>{i18n.t('rv.js.ed.insidehint')}</p>
+<div class="lyrow" id="lypanrow" hidden>
+<label class="lyaxis">X <input type="range" id="lypanx" min="-100" max="100" value="0" oninput="lyPanAxis(0,this.value)"></label>
+<label class="lyaxis">Y <input type="range" id="lypany" min="-100" max="100" value="0" oninput="lyPanAxis(1,this.value)"></label>
+</div>
+<p class="meta" style="margin:6px 0 0">{i18n.t('rv.js.ed.zorder')}</p>
+<div class="lyzlist" id="lyzlist"></div>
+<p class="meta lybghint">{i18n.t('rv.js.ed.zhint')}</p>
 <label class="lychk"><input type="checkbox" id="lysnap" onchange="lyRender()"> {i18n.t('rv.js.ed.snap')}</label>
 <label class="lychk"><input type="checkbox" id="lygridchk" onchange="lyToggleGrid()"> {i18n.t('rv.js.ed.grid')}</label>
 <div class="lyrow lyzoomrow"><span class="meta">{i18n.t('rv.js.ed.zoom')}</span>
@@ -902,10 +926,10 @@ async function regen(id){
   await load();
   notify(T.regentoast);
 }
-let lyId=null, lyData=null, lyMoves={}, lySel=new Set(), lyPrimary=null, lyScale=1, lyZoomPct=100;
+let lyId=null, lyData=null, lyMoves={}, lyPan={}, lyZ={}, lyMode="frame", lySel=new Set(), lyPrimary=null, lyScale=1, lyZoomPct=100;
 let lyFlat=true, lyPrevTimer=null, lyPrevSeq=0;
 async function openLayout(id){
-  lyId=id; lyData=null; lyMoves={}; lySel=new Set(); lyPrimary=null; lyZoomPct=100;
+  lyId=id; lyData=null; lyMoves={}; lyPan={}; lyZ={}; lyMode="frame"; lySel=new Set(); lyPrimary=null; lyZoomPct=100;
   document.getElementById("lyzoom").value=100; document.getElementById("lyzoomval").textContent="100%";
   document.getElementById("lymsg").textContent=T["ed.loading"];
   document.getElementById("lysub").textContent=id;
@@ -920,7 +944,9 @@ async function openLayout(id){
 }
 function lyInit(d){
   lyData=d; lyMoves={}; for(const k in (d.move||{})) lyMoves[k]=d.move[k].slice();
-  const els=d.elements||[];
+  lyPan={}; for(const k in (d.pan||{})) lyPan[k]=d.pan[k].slice();
+  lyZ={}; for(const k in (d.z||{})) lyZ[k]=d.z[k];
+  const els=lyOrder();
   lySel=new Set(els.length?[String(els[0].i)]:[]); lyPrimary=els.length?String(els[0].i):null;
   document.getElementById("lysub").textContent=d.concept+" · "+d.format+" · "+d.w+"×"+d.h;
   document.getElementById("lyselect").innerHTML=els.length
@@ -936,6 +962,62 @@ function lyInit(d){
   document.getElementById("lymsg").textContent=els.length?"":T["ed.none"];
   lyPhotos(d);
   lyFlat=true; lyApplyMode(); lyRender();
+}
+function lyOrder(){
+  return (lyData?lyData.elements:[]).slice()
+    .sort((a,b)=>((lyZ[a.i]!=null?lyZ[a.i]:a.i)-(lyZ[b.i]!=null?lyZ[b.i]:b.i)));
+}
+function lyReorder(){
+  const box=document.getElementById("lyels");
+  lyOrder().forEach(e=>{const im=box.querySelector('.lyel[data-i="'+e.i+'"]'); if(im) box.appendChild(im);});
+}
+function lyZList(){
+  const box=document.getElementById("lyzlist"); if(!box||!lyData) return;
+  const els=lyOrder().reverse(); box.innerHTML="";
+  els.forEach((e,idx)=>{
+    const row=document.createElement("div"); row.className="lyzrow"+(lySel.has(String(e.i))?" on":"");
+    const lab=document.createElement("button"); lab.type="button"; lab.className="lyzname";
+    lab.textContent=(e.label||e.op)+" · "+e.op; lab.title=T["ed.zpick"];
+    lab.onclick=()=>lyPick(String(e.i));
+    const up=document.createElement("button"); up.type="button"; up.className="btn lyzbtn";
+    up.textContent="▲"; up.title=T["ed.forward"]; up.disabled=idx===0;
+    up.onclick=()=>lyZMove(e.i,1);
+    const dn=document.createElement("button"); dn.type="button"; dn.className="btn lyzbtn";
+    dn.textContent="▼"; dn.title=T["ed.back"]; dn.disabled=idx===els.length-1;
+    dn.onclick=()=>lyZMove(e.i,-1);
+    row.append(lab,up,dn); box.appendChild(row);
+  });
+}
+function lyZMove(i,dir){
+  const els=lyOrder(); const idx=els.findIndex(e=>String(e.i)===String(i));
+  const j=idx+dir; if(j<0||j>=els.length) return;
+  const a=els[idx], b=els[j];
+  const ra=lyZ[a.i]!=null?lyZ[a.i]:a.i, rb=lyZ[b.i]!=null?lyZ[b.i]:b.i;
+  lyZ[a.i]=rb; lyZ[b.i]=ra;
+  lyReorder(); lyLive(); lyZList(); lySchedulePreview();
+}
+function lyModeUI(){
+  const e=(lyData?lyData.elements:[]).find(x=>String(x.i)===String(lyPrimary));
+  const isPhoto=!!e&&e.op==="photo";
+  document.getElementById("lymodeseg").hidden=!isPhoto;
+  document.getElementById("lypanrow").hidden=!isPhoto;
+  document.getElementById("lypanhint").hidden=!isPhoto||lyMode!=="inside";
+  document.getElementById("lymodeframe").classList.toggle("on",lyMode==="frame");
+  document.getElementById("lymodeinside").classList.toggle("on",lyMode==="inside");
+  const sl=(e&&e.slack)||[0,0];
+  const px=document.getElementById("lypanx"), py=document.getElementById("lypany");
+  const p=(lyPrimary!=null&&lyPan[lyPrimary])||[0,0];
+  px.value=Math.round(p[0]*100); py.value=Math.round(p[1]*100);
+  px.disabled=!sl[0]; py.disabled=!sl[1];
+}
+function lySetMode(m){ lyMode=m; lyModeUI(); }
+function lyPanAxis(a,v){ if(lyPrimary==null)return;
+  const e=(lyData.elements||[]).find(x=>String(x.i)===String(lyPrimary));
+  if(!e||e.op!=="photo")return;
+  const sl=e.slack||[0,0]; if(!sl[a])return;
+  const p=(lyPan[lyPrimary]||[0,0]).slice();
+  p[a]=Math.max(-1,Math.min(1,(parseFloat(v)||0)/100));
+  lyPan[lyPrimary]=p; lySchedulePreview();
 }
 function lyPhotos(d){
   const box=document.getElementById("lyphotos"); box.innerHTML="";
@@ -979,7 +1061,7 @@ function lyRender(){
   grid.style.backgroundImage=`linear-gradient(to right,rgba(11,107,203,.16) 1px,transparent 1px),linear-gradient(to bottom,rgba(11,107,203,.16) 1px,transparent 1px)`;
   grid.style.backgroundSize=step+"px "+step+"px";
   const box=document.getElementById("lyhandles"); box.innerHTML="";
-  (d.elements||[]).forEach(e=>{
+  lyOrder().forEach(e=>{
     const h=document.createElement("div");
     h.className="lyhandle"; h.dataset.i=e.i;
     h.innerHTML=`<span class="lytag">${esc(e.op)}</span>`;
@@ -1014,6 +1096,7 @@ function lySyncInputs(){
   document.getElementById("lyselcount").textContent=lySel.size>1?fill(T["ed.selected"],{n:lySel.size}):"";
   document.querySelectorAll("#lyhandles .lyhandle").forEach(h=>
     h.classList.toggle("on",lySel.has(h.dataset.i)));
+  lyModeUI(); lyZList();
 }
 function lyPick(i){ lySel=new Set(i===""?[]:[String(i)]); lyPrimary=i===""?null:String(i); lySyncInputs(); }
 function lyLive(){ clearTimeout(lyPrevTimer); lyFlat=false; lyApplyMode(); }
@@ -1028,9 +1111,10 @@ function lyNudge(a,d){ if(lyPrimary==null)return;
   }
   lySel.forEach(i=>{const m=(lyMoves[i]||[0,0]).slice(); m[a]+=delta; lyMoves[i]=m;});
   lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview(); }
-function lyResetOne(){ lySel.forEach(i=>{lyMoves[i]=[0,0];});
+function lyResetOne(){ lySel.forEach(i=>{lyMoves[i]=[0,0]; lyPan[i]=[0,0];});
   lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview(); }
-function lyResetAll(){ lyMoves={}; lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview(); }
+function lyResetAll(){ lyMoves={}; lyPan={}; lyZ={};
+  lyReorder(); lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview(); }
 function lyZoom(v){ lyZoomPct=parseInt(v,10)||100; document.getElementById("lyzoomval").textContent=lyZoomPct+"%"; lyRender(); }
 function lyToggleGrid(){ document.getElementById("lygrid").hidden=!document.getElementById("lygridchk").checked; }
 function lyDrag(ev,i){
@@ -1038,9 +1122,26 @@ function lyDrag(ev,i){
   i=String(i);
   if(ev.shiftKey){ if(lySel.has(i)) lySel.delete(i); else lySel.add(i); lyPrimary=lySel.has(i)?i:null; }
   else { if(!lySel.has(i)) lySel=new Set([i]); lyPrimary=i; }
-  lySyncInputs(); lyLive();
+  lySyncInputs();
   const h=ev.currentTarget; try{h.setPointerCapture(ev.pointerId);}catch(e){}
   const sx=ev.clientX, sy=ev.clientY, scale=lyScale;
+  const el=(lyData.elements||[]).find(x=>String(x.i)===i);
+  if(lyMode==="inside"&&el&&el.op==="photo"&&lySel.size===1){
+    const sl=el.slack||[0,0];
+    const base=(lyPan[i]||[0,0]).slice();
+    const move=e=>{
+      const dx=(e.clientX-sx)/scale, dy=(e.clientY-sy)/scale;
+      const p=base.slice();
+      if(sl[0]) p[0]=Math.max(-1,Math.min(1,base[0]-dx*2/sl[0]));
+      if(sl[1]) p[1]=Math.max(-1,Math.min(1,base[1]-dy*2/sl[1]));
+      lyPan[i]=p; lyModeUI(); lySchedulePreview();
+    };
+    const up=()=>{ h.removeEventListener("pointermove",move); h.removeEventListener("pointerup",up);
+      h.removeEventListener("pointercancel",up); lyPreview(); };
+    h.addEventListener("pointermove",move); h.addEventListener("pointerup",up); h.addEventListener("pointercancel",up);
+    return;
+  }
+  lyLive();
   const ids=[...lySel]; if(!ids.length){ lyFlat=true; lyApplyMode(); return; }
   const base={}; ids.forEach(k=>{base[k]=(lyMoves[k]||[0,0]).slice();});
   const snap=document.getElementById("lysnap").checked;
@@ -1087,7 +1188,7 @@ function lySchedulePreview(){ clearTimeout(lyPrevTimer); lyPrevTimer=setTimeout(
 async function lyPreview(){
   if(!lyId||!lyData) return;
   const seq=++lyPrevSeq;
-  const {ok,j}=await pj("/piece-preview",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves})});
+  const {ok,j}=await pj("/piece-preview",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ})});
   if(!ok||seq!==lyPrevSeq) return;
   const flat=document.getElementById("lyimg");
   flat.onload=()=>{ if(seq!==lyPrevSeq) return; lyFlat=true; lyApplyMode();
@@ -1098,7 +1199,7 @@ async function lySave(){
   if(!lyId) return;
   const btn=document.getElementById("lysave"); btn.disabled=true;
   document.getElementById("lymsg").textContent=T["ed.saving"];
-  const {ok,j}=await pj("/piece-move",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves})});
+  const {ok,j}=await pj("/piece-move",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ})});
   btn.disabled=false;
   if(!ok){document.getElementById("lymsg").textContent=j.error||T["ed.failed"];return;}
   const n=Object.keys(lyMoves).filter(k=>lyMoves[k][0]||lyMoves[k][1]).length;
@@ -2030,7 +2131,7 @@ class Handler(BaseHTTPRequestHandler):
                              "queued": len(batch)})
         elif self.path in ("/piece-layout", "/piece-move", "/piece-preview", "/piece-photo"):
             pid = payload.get("id", "")
-            move = None
+            move = pan = z = None
             if self.path in ("/piece-move", "/piece-preview"):
                 raw = payload.get("move") or {}
                 if not isinstance(raw, dict):
@@ -2042,17 +2143,30 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError
                 except (ValueError, TypeError):
                     return self._send(400, {"error": "bad move"})
+                rawp = payload.get("pan") or {}
+                rawz = payload.get("z") or {}
+                if not isinstance(rawp, dict) or not isinstance(rawz, dict):
+                    return self._send(400, {"error": "bad pan/z"})
+                try:
+                    pan = {int(k): [float(v[0]), float(v[1])] for k, v in rawp.items()
+                           if isinstance(v, (list, tuple)) and len(v) == 2}
+                    z = {int(k): int(v) for k, v in rawz.items()}
+                    if len(pan) != len(rawp) or len(z) != len(rawz):
+                        raise ValueError
+                except (ValueError, TypeError):
+                    return self._send(400, {"error": "bad pan/z"})
             try:
                 with _STATE_LOCK:
                     if self.path == "/piece-move":
-                        campaign.set_piece_move(self.root, pid, move)
+                        campaign.set_piece_move(self.root, pid, move, pan, z)
                         campaign.piece_layout(self.root, pid)
                         out = campaign.piece_editor(self.root, pid, parts="preview")
                     elif self.path == "/piece-photo":
                         campaign.set_piece_photo(self.root, pid, payload.get("photo") or "")
                         out = campaign.piece_editor(self.root, pid)
                     elif self.path == "/piece-preview":
-                        out = campaign.piece_editor(self.root, pid, parts="preview", move=move)
+                        out = campaign.piece_editor(self.root, pid, parts="preview",
+                                                    move=move, pan=pan, z=z)
                     else:
                         out = campaign.piece_editor(self.root, pid)
             except ValueError:

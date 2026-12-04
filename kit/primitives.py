@@ -13,13 +13,33 @@ LANCZOS = Image.LANCZOS
 
 
 # ---------------------------------------------------------------- photo geometry
-def resize_and_crop(img, size):
+def resize_and_crop(img, size, pan=(0, 0)):
     tw, th = size
     ratio = max(tw / img.width, th / img.height)
     nw, nh = round(img.width * ratio), round(img.height * ratio)
     img = img.resize((nw, nh), LANCZOS)
-    left, top = (nw - tw) // 2, (nh - th) // 2
+    left = _pan_origin((nw - tw) // 2, nw - tw, pan[0])
+    top = _pan_origin((nh - th) // 2, nh - th, pan[1])
     return img.crop((left, top, left + tw, top + th))
+
+
+def _pan_origin(base, slack, frac):
+    """Shift a crop window by frac (-1..1) of half the available slack, clamped."""
+    return max(0, min(slack, round(base + frac * slack / 2)))
+
+
+def pan_slack(img, w, h, fit="cover", zoom=0.74, zoom_s=1.0):
+    """Pixels of source image available to pan inside the frame, per axis."""
+    if fit == "closeup":
+        ch = img.height * zoom
+        cw = ch * w / h
+        if cw > img.width:
+            cw, ch = img.width, img.width * h / w
+        return (img.width - cw, img.height - ch)
+    ratio = max(w / img.width, h / img.height)
+    if fit == "subject":
+        ratio *= max(1.0, zoom_s)
+    return (img.width * ratio - w, img.height * ratio - h)
 
 
 def subject_center(img):
@@ -31,24 +51,24 @@ def subject_center(img):
     return 0.5 + (centroid - 0.5) * 0.6
 
 
-def crop(img, w, h, center, subject_at=0.5, y_bias=0.15, zoom=1.0):
+def crop(img, w, h, center, subject_at=0.5, y_bias=0.15, zoom=1.0, pan=(0, 0)):
     """Cover w×h with the person at horizontal position subject_at; crops more below than above."""
     ratio = max(w / img.width, h / img.height) * max(1.0, zoom)
     sw, sh = round(img.width * ratio), round(img.height * ratio)
     scaled = img.resize((sw, sh), LANCZOS)
-    x0 = max(0, min(round(center * sw - subject_at * w), sw - w))
-    y0 = round((sh - h) * y_bias)
+    x0 = _pan_origin(max(0, min(round(center * sw - subject_at * w), sw - w)), sw - w, pan[0])
+    y0 = _pan_origin(round((sh - h) * y_bias), sh - h, pan[1])
     return scaled.crop((x0, y0, x0 + w, y0 + h))
 
 
-def closeup(img, w, h, fx, zoom, face_at=0.38, fx_at=0.5, face_y=0.27):
+def closeup(img, w, h, fx, zoom, face_at=0.38, fx_at=0.5, face_y=0.27, pan=(0, 0)):
     """w:h window with height zoom×photo height, subject at fx and at height face_at."""
     ch = img.height * zoom
     cw = ch * w / h
     if cw > img.width:
         cw, ch = img.width, img.width * h / w
-    x0 = min(max(fx * img.width - fx_at * cw, 0), img.width - cw)
-    y0 = min(max(face_y * img.height - face_at * ch, 0), img.height - ch)
+    x0 = _pan_origin(min(max(fx * img.width - fx_at * cw, 0), img.width - cw), img.width - cw, pan[0])
+    y0 = _pan_origin(min(max(face_y * img.height - face_at * ch, 0), img.height - ch), img.height - ch, pan[1])
     return img.crop((round(x0), round(y0), round(x0 + cw), round(y0 + ch))).resize((w, h), LANCZOS)
 
 

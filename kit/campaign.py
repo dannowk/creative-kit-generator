@@ -5,6 +5,7 @@ the cartesian product and the file name come from brand.yaml, not from code.
 """
 
 import copy
+import hashlib
 import itertools
 import json
 import os
@@ -222,10 +223,11 @@ def _read_state(root):
         return json.load(f)
 
 
-def set_piece_move(root, piece_id, move):
-    """Persist per-piece element offsets (layer index -> [dx, dy]) from the layout editor.
-    Empty move clears the override. Stored under pieces[pid].move so the next render of
-    that piece applies it; the concept's other pieces are untouched."""
+def set_piece_move(root, piece_id, move, pan=None, z=None):
+    """Persist per-piece element offsets (layer index -> [dx, dy]), photo internal pan
+    (layer index -> [fx, fy] in -1..1) and stacking ranks (layer index -> int) from the
+    layout editor. Empty maps clear the override. Stored under pieces[pid] so the next
+    render of that piece applies them; the concept's other pieces are untouched."""
     piece = next((p for p in _read_state(root).get("pieces") or []
                   if p.get("id") == piece_id), None)
     if piece is None:
@@ -237,10 +239,19 @@ def set_piece_move(root, piece_id, move):
         pm["move"] = {int(k): [round(float(v[0])), round(float(v[1]))] for k, v in move.items()}
     else:
         pm.pop("move", None)
-        if not pm:
-            style["pieces"].pop(piece_id, None)
-        if not style.get("pieces"):
-            style.pop("pieces", None)
+    if pan:
+        pm["pan"] = {int(k): [max(-1.0, min(1.0, float(v[0]))), max(-1.0, min(1.0, float(v[1])))]
+                     for k, v in pan.items()}
+    else:
+        pm.pop("pan", None)
+    if z:
+        pm["z"] = {int(k): int(v) for k, v in z.items()}
+    else:
+        pm.pop("z", None)
+    if not pm:
+        style["pieces"].pop(piece_id, None)
+    if not style.get("pieces"):
+        style.pop("pieces", None)
     save_style(root, concept, style)
     return concept
 
@@ -268,11 +279,13 @@ def piece_layout(root, piece_id):
     sync_requests(root, state)
     tr = traces.get(piece_id) or {}
     geo = formats.geometry(piece["format"], brand)
-    move = piece_style(load_style(root, piece["concept"]), piece_id).get("move") or {}
+    pstyle = piece_style(load_style(root, piece["concept"]), piece_id)
+    move = pstyle.get("move") or {}
     elements = [e for e in tr.get("elements") or [] if e.get("i") is not None]
     return {"id": piece_id, "concept": piece["concept"], "format": piece["format"],
             "w": geo["w"], "h": geo["h"], "path": piece["path"],
-            "elements": elements, "move": move}
+            "elements": elements, "move": move,
+            "pan": pstyle.get("pan") or {}, "z": pstyle.get("z") or {}}
 
 
 PHOTO_EXT = (".png", ".jpg", ".jpeg", ".webp")
@@ -337,26 +350,11 @@ def piece_photos(root):
     return out
 
 
-def _photo_unit(layers, i):
-    """The layers that form one movable photo: the photo op, the effects targeting it
-    and the paste that places it (a photo with `at` places itself)."""
-    unit = {i}
-    if layers[i].get("at") is None:
-        for j in range(i + 1, len(layers)):
-            lj = layers[j]
-            if lj.get("op") == "paste":
-                unit.add(j)
-                break
-            if lj.get("target") == "photo" or lj.get("op") == "photo":
-                unit.add(j)
-    return unit
-
-
-def piece_editor(root, piece_id, parts="all", move=None):
+def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None):
     """Layout-editor assets: a base plate without the movable layers, one transparent
     cutout per movable element at its original position, and the flattened preview with
     offsets applied. `parts="preview"` re-renders only the preview (cutouts don't depend
-    on offsets); `move` overrides the saved offsets for an unsaved drag preview."""
+    on offsets); `move`/`pan`/`z` override the saved overrides for an unsaved preview."""
     camp = load_campaign(root)
     brand = brand_for(camp)
     piece = next((p for p in _read_state(root).get("pieces") or []
@@ -372,12 +370,7 @@ def piece_editor(root, piece_id, parts="all", move=None):
     geo = ctx["geo"]
     layers, _ = render._layers(ctx["spec"], geo)
     movable = [e for e in cap["trace"].get("elements") or [] if e.get("i") is not None]
-    units = {}
-    for li, lj in enumerate(layers):
-        if lj.get("op") == "photo":
-            u = _photo_unit(layers, li)
-            key = li if lj.get("at") is not None else max(u)
-            units[key] = units.get(key, set()) | u
+    units = render.movable_units(layers)
     for e in movable:
         units.setdefault(e["i"], {e["i"]})
     skip = set().union(*units.values()) if units else set()
@@ -386,6 +379,8 @@ def piece_editor(root, piece_id, parts="all", move=None):
     kw = dict(photo=ctx["photo"], fx=ctx["fx"], logo=ctx["logo"], copy=ctx["copy"],
               extra=ctx["extra"])
     pstyle = piece_style(load_style(root, piece["concept"]), piece_id)
+    saved_pan = pstyle.get("pan") or {}
+    saved_z = pstyle.get("z") or {}
     sp = _spec_path(camp, piece["concept"])
     st = style_path(root, piece["concept"])
     pp = ctx["photo_path"] or ""
@@ -399,22 +394,34 @@ def piece_editor(root, piece_id, parts="all", move=None):
     if parts == "preview" and meta.get("sig") == sig and meta.get("elements") is not None:
         elements = meta["elements"]
     else:
-        base = render.render(ctx["spec"], ctx["brand"], geo, skip=skip, **kw)
+        shutil.rmtree(os.path.join(d, "zc"), ignore_errors=True)
+        base = render.render(ctx["spec"], ctx["brand"], geo, skip=skip, pan=saved_pan, **kw)
         base.save(os.path.join(d, "base.png"), "PNG")
         elements = []
         for e in movable:
             tr = {}
             img = render.render(ctx["spec"], ctx["brand"], geo, trace=tr,
-                                only=units[e["i"]], **kw)
+                                only=units[e["i"]], pan=saved_pan, **kw)
             img.save(os.path.join(d, f"el-{e['i']}.png"), "PNG")
             box = (tr.get("elements") or [e])[0]["box"]
-            elements.append({"i": e["i"], "op": e["op"], "label": e["label"], "box": box})
+            el = {"i": e["i"], "op": e["op"], "label": e["label"], "box": box}
+            if e["op"] == "photo":
+                el["slack"] = _photo_slack(ctx, layers, units[e["i"]])
+            elements.append(el)
         with open(meta_p, "w", encoding="utf-8") as f:
             json.dump({"sig": sig, "elements": elements}, f)
-    if move is None:
-        move = pstyle.get("move") or {}
-    prev = render.render(ctx["spec"], ctx["brand"], geo, move=move, **kw)
-    prev.save(os.path.join(d, "preview.png"), "PNG")
+    eff_move = (pstyle.get("move") or {}) if move is None else move
+    eff_pan = saved_pan if pan is None else pan
+    eff_z = saved_z if z is None else z
+    key = hashlib.sha1(json.dumps([sig, eff_move, eff_pan, eff_z],
+                                  sort_keys=True).encode()).hexdigest()[:16]
+    zc = os.path.join(d, "zc")
+    os.makedirs(zc, exist_ok=True)
+    cp = os.path.join(zc, key + ".png")
+    if not os.path.isfile(cp):
+        prev = render.render(ctx["spec"], ctx["brand"], geo, move=eff_move,
+                             pan=eff_pan, z=eff_z or None, **kw)
+        prev.save(cp, "PNG")
     v = int(datetime.now(timezone.utc).timestamp() * 1000)
 
     def url(name):
@@ -423,10 +430,44 @@ def piece_editor(root, piece_id, parts="all", move=None):
     cur = pstyle.get("photo") or (os.path.relpath(pp, root).replace("\\", "/") if pp else "")
     return {"id": piece_id, "concept": piece["concept"], "format": piece["format"],
             "w": geo["w"], "h": geo["h"], "path": piece["path"], "move": pstyle.get("move") or {},
-            "base": url("base.png"), "preview": url("preview.png"),
+            "pan": saved_pan, "z": saved_z,
+            "base": url("base.png"), "preview": url("zc/" + key + ".png"),
             "elements": [{**e, "src": url(f"el-{e['i']}.png")} for e in elements],
             "photos": piece_photos(root), "photo": cur,
             "photoOverride": pstyle.get("photo") or ""}
+
+
+def _photo_slack(ctx, layers, unit):
+    """Source pixels available to pan the active photo of a unit inside its frame."""
+    geo = ctx["geo"]
+    brand = ctx["brand"]
+    logo_w = logo_h = 0
+    if ctx["logo"] is not None:
+        small = P.sized_logo(ctx["logo"], round(geo["scale"] * brand.logo_scale))
+        logo_w, logo_h = small.width, small.height
+    ex = ctx["extra"]
+    v = {"w": geo["w"], "h": geo["h"], "scale": geo["scale"], "m": geo["m"], "top": geo["top"],
+         "bottom": geo["bottom"], "logo_w": logo_w, "logo_h": logo_h,
+         "ratio": geo["h"] / geo["w"], "ar": geo["w"] / geo["h"],
+         "pi": 3.141592653589793, "true": 1, "false": 0,
+         "zoom45": float(ex.get("zoom45", 1) or 1), "ybias45": float(ex.get("ybias45", 0) or 0),
+         "ybias": float(ex.get("ybias", 0) or 0)}
+    _, spec_vars = render._layers(ctx["spec"], geo)
+    for name, expr in spec_vars.items():
+        v[name] = render.evaluate(expr, v)
+    for li in sorted(unit):
+        lj = layers[li]
+        if lj.get("op") != "photo":
+            continue
+        if lj.get("hide") is not None and render.evaluate(lj["hide"], v):
+            continue
+        size = lj.get("size") or [v["w"], v["h"]]
+        pw, ph = round(render.evaluate(size[0], v)), round(render.evaluate(size[1], v))
+        sx, sy = P.pan_slack(ctx["photo"], pw, ph, lj.get("fit", "cover"),
+                             zoom=lj.get("zoom", 0.74),
+                             zoom_s=render.evaluate(lj.get("zoom_s", 1), v))
+        return [max(0, round(sx)), max(0, round(sy))]
+    return [0, 0]
 
 
 MAX_REF = 15 * 1024 * 1024
@@ -581,7 +622,8 @@ def run(campaign, brand=None, only_concepts=None, only_formats=None, limit=None,
                         r_path = alt
                 img = render.render(spec, cb, geo, photo=r_photo, fx=r_fx, logo=logo,
                                     copy=merged, extra=extra, trace=trace,
-                                    move=pstyle.get("move"))
+                                    move=pstyle.get("move"), pan=pstyle.get("pan"),
+                                    z=pstyle.get("z"))
                 if traces is not None:
                     traces[name] = trace
                 if on_render is not None:

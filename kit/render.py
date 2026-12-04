@@ -105,7 +105,7 @@ def _ref(value, ctx):
 
 
 def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=None, trace=None,
-           transparent=False, move=None, only=None, skip=None):
+           transparent=False, move=None, only=None, skip=None, pan=None, z=None):
     """Render one piece. `photo` is the already-opened image; `fx` the subject center (0..1).
 
     If `trace` is a dict, it receives the face box and the rectangles of each element —
@@ -119,9 +119,18 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
 
     `skip` drops those layer indices (the editor's base plate, without movable elements);
     `only` renders just those indices over transparency (one element cutout per layer).
+
+    `pan` maps a photo layer index to an (fx, fy) fraction (-1..1) shifting the crop window
+    inside the frame — moving the image, not the frame. `z` maps a movable layer index to a
+    stacking rank: elements composite in rank order over the base plate (front/back control).
     """
     copy = copy or {}
     move = move or {}
+    pan = pan or {}
+    trace = trace if trace is not None else {}
+    if z:
+        return _render_z(spec, brand, geo, photo, fx, logo, copy, extra, trace,
+                         transparent, move, pan, z)
     trace = trace if trace is not None else {}
     trace.setdefault("elements", [])
     ctx = {"copy": copy, **(extra or {})}
@@ -231,17 +240,18 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             size = layer.get("size") or [w, h]
             pw, ph = (round(evaluate(size[0], v)), round(evaluate(size[1], v)))
             fit = layer.get("fit", "cover")
+            pn = tuple(pan.get(li, (0, 0)))
             if fit == "closeup":
                 surface = P.closeup(photo, pw, ph, fx, layer.get("zoom", 0.74),
                                     face_at=layer.get("face_at", 0.38),
                                     fx_at=layer.get("fx_at", 0.5),
-                                    face_y=layer.get("face_y", 0.27))
+                                    face_y=layer.get("face_y", 0.27), pan=pn)
             elif fit == "subject":
                 surface = P.crop(photo, pw, ph, fx, subject_at=layer.get("subject_at", 0.5),
                                  y_bias=evaluate(layer.get("y_bias", 0.15), v),
-                                 zoom=evaluate(layer.get("zoom_s", 1), v))
+                                 zoom=evaluate(layer.get("zoom_s", 1), v), pan=pn)
             else:
-                surface = P.resize_and_crop(photo, (pw, ph))
+                surface = P.resize_and_crop(photo, (pw, ph), pan=pn)
             if layer.get("at") is not None:
                 at = tuple(round(x) for x in pos(layer["at"]))
                 canvas.paste(surface.convert("RGBA") if canvas.mode == "RGBA" else surface, at)
@@ -543,6 +553,65 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             canvas, trace = saved_canvas, saved_trace
 
     return canvas.convert("RGBA") if (transparent or solo) else canvas.convert("RGB")
+
+
+MOVABLE_OPS = {"text", "kicker", "cta", "tracked", "logo", "card", "badge", "pill", "marker"}
+
+
+def _photo_unit(layers, i):
+    """The layers that form one movable photo: the photo op(s), the effects targeting them
+    and the paste that places them (a photo with `at` places itself). Several photo ops can
+    feed one paste (per-format variants, one hidden) — they are a single unit."""
+    unit = {i}
+    if layers[i].get("at") is None:
+        for j in range(i + 1, len(layers)):
+            lj = layers[j]
+            if lj.get("op") == "paste":
+                unit.add(j)
+                break
+            if lj.get("target") == "photo" or lj.get("op") == "photo":
+                unit.add(j)
+    return unit
+
+
+def movable_units(layers):
+    """Exposed layer index -> the set of layer indices that move together with it."""
+    units = {}
+    for li, lj in enumerate(layers):
+        op = lj.get("op")
+        if op == "photo":
+            u = _photo_unit(layers, li)
+            key = li if lj.get("at") is not None else max(u)
+            units[key] = units.get(key, set()) | u
+        elif op in MOVABLE_OPS:
+            units.setdefault(li, {li})
+    return units
+
+
+def _render_z(spec, brand, geo, photo, fx, logo, copy, extra, trace, transparent, move, pan, z):
+    """Composite the movable elements in rank order over the base plate. Execution order
+    stays the spec order (feedback vars like text_bottom keep working); only stacking changes."""
+    layers, _ = _layers(spec, geo)
+    units = movable_units(layers)
+    skip = set().union(*units.values()) if units else set()
+    kw = dict(photo=photo, fx=fx, logo=logo, copy=copy, extra=extra, move=move, pan=pan)
+    bt = {}
+    base = render(spec, brand, geo, trace=bt, transparent=transparent, skip=skip, **kw)
+    canvas = base.convert("RGBA")
+    tiles = []
+    for key, unit in units.items():
+        tr = {}
+        tile = render(spec, brand, geo, trace=tr, only=unit, **kw)
+        tiles.append((z.get(key, key), key, tile, tr))
+    for _, _, tile, _ in sorted(tiles, key=lambda t: (t[0], t[1])):
+        canvas.alpha_composite(tile)
+    els = list(bt.get("elements") or [])
+    for _, _, _, tr in tiles:
+        els.extend(tr.get("elements") or [])
+    trace.setdefault("elements", []).extend(sorted(els, key=lambda e: e["i"]))
+    if bt.get("face"):
+        trace["face"] = bt["face"]
+    return canvas.convert("RGBA") if transparent else canvas.convert("RGB")
 
 
 def _corner_at(corner, w, h, tw, th):

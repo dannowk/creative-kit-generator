@@ -126,11 +126,14 @@ class LayoutEditorPhotoTest(unittest.TestCase):
         el = self._photo_el(ed)
         self.assertEqual(el["i"], 3)  # the paste layer places the graded photo
         d = os.path.join(self.root, "review", "layout", self.pid)
-        for name in ("base.png", "preview.png", f"el-{el['i']}.png"):
+        for name in ("base.png", f"el-{el['i']}.png"):
             self.assertTrue(os.path.isfile(os.path.join(d, name)), name)
+        from urllib.parse import unquote
+        prev_rel = unquote(ed["preview"].split("path=")[1].split("&")[0])
+        self.assertTrue(os.path.isfile(os.path.join(self.root, prev_rel)))
         from PIL import Image
         base = Image.open(os.path.join(d, "base.png"))
-        prev = Image.open(os.path.join(d, "preview.png"))
+        prev = Image.open(os.path.join(self.root, prev_rel))
         solo = Image.open(os.path.join(d, f"el-{el['i']}.png"))
         self.assertEqual(solo.mode, "RGBA")
         self.assertNotEqual(base.getpixel((540, 540)), prev.getpixel((540, 540)))
@@ -276,6 +279,124 @@ class MultiPhotoChainTest(unittest.TestCase):
         self.assertEqual(solo.getpixel((540, 200))[3], 255)
         base = Image.open(os.path.join(self.root, "review", "layout", self.pid, "base.png"))
         self.assertNotEqual(base.getpixel((540, 200))[:3], solo.getpixel((540, 200))[:3])
+
+
+Z_SPEC = {
+    "id": "demo", "needs_photo": False,
+    "layers": [
+        {"op": "paper", "color": "paper"},
+        {"op": "badge", "text": " ", "at": ["m", "h*0.4"], "size": "round(scale*0.3)",
+         "color": "accent", "text_color": "accent"},
+        {"op": "text", "ref": "copy.hook", "at": ["m+20", "h*0.4+60"], "width": "w-2*m",
+         "max_h": "h*0.2", "size": "round(scale*0.06)", "color": "ink"},
+    ],
+}
+PAN_SPEC = {
+    "id": "demo", "needs_photo": True,
+    "layers": [
+        {"op": "paper", "color": "paper"},
+        {"op": "photo", "size": ["w", "h"]},
+        {"op": "paste", "at": [0, 0]},
+    ],
+}
+
+
+class ZOrderTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="ck-layout-z-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(Z_SPEC, f)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump(CAMPAIGN, f)
+        camp = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(camp)
+        state = campaign.run(camp, self.brand)
+        self.pid = state["pieces"][0]["id"]
+        boxes = {e["i"]: e["box"] for e in campaign.piece_layout(self.root, self.pid)["elements"]}
+        b, t = boxes[1], boxes[2]
+        cx = round((b[0] + b[2]) / 2)
+        y0 = round(max(b[1], t[1])) + 4
+        y1 = round(min(b[3], t[3])) - 4
+        self._slice = (slice(y0, y1), slice(cx - 50, cx + 50))
+
+    def _region(self, img):
+        import numpy as np
+        return np.asarray(img.convert("RGB"))[self._slice].astype("float64")
+
+    def test_z_swaps_stacking_and_persists(self):
+        import numpy as np
+        from PIL import Image
+        camp = campaign.load_campaign(self.root)
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        before = self._region(Image.open(os.path.join(self.root, "out", "demo", self.pid + ".png")))
+        self.assertGreater(float(before.std(axis=(0, 1)).max()), 1.0)  # text over badge
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {1: 5})
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        after = self._region(Image.open(os.path.join(self.root, "out", "demo", self.pid + ".png")))
+        self.assertLess(float(after.std(axis=(0, 1)).max()), 1.0)  # badge now covers the text
+        style = campaign.load_style(self.root, "demo")
+        self.assertEqual(style["pieces"][self.pid]["z"], {1: 5})
+        ed = campaign.piece_editor(self.root, self.pid)
+        self.assertEqual(ed["z"], {1: 5})
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {})
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn(self.pid, style.get("pieces") or {})
+
+    def test_unsaved_z_preview(self):
+        import numpy as np
+        from PIL import Image
+        from urllib.parse import unquote
+        ed = campaign.piece_editor(self.root, self.pid, parts="preview", z={1: 5})
+        rel = unquote(ed["preview"].split("path=")[1].split("&")[0])
+        img = Image.open(os.path.join(self.root, rel))
+        self.assertLess(float(self._region(img).std(axis=(0, 1)).max()), 1.0)
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn("z", (style.get("pieces") or {}).get(self.pid, {}))
+
+
+class PanTest(unittest.TestCase):
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="ck-layout-pan-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        os.makedirs(os.path.join(self.root, "assets"))
+        im = Image.new("RGB", (512, 128), (200, 30, 30))
+        for y in range(128):
+            for x in range(256, 512):
+                im.putpixel((x, y), (30, 30, 200))
+        im.save(os.path.join(self.root, "assets", "a.png"))
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(PAN_SPEC, f)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump({**CAMPAIGN, "assets": {"default": "assets/a.png"}}, f)
+        camp = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(camp)
+        state = campaign.run(camp, self.brand)
+        self.pid = state["pieces"][0]["id"]
+
+    def test_pan_moves_image_inside_frame(self):
+        from PIL import Image
+        lay = campaign.piece_layout(self.root, self.pid)
+        pt = (lay["w"] // 2, lay["h"] // 2)
+        camp = campaign.load_campaign(self.root)
+        campaign.set_piece_move(self.root, self.pid, {}, {1: [-1, 0]}, {})
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        left = Image.open(os.path.join(self.root, "out", "demo", self.pid + ".png")).getpixel(pt)
+        campaign.set_piece_move(self.root, self.pid, {}, {1: [1, 0]}, {})
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        right = Image.open(os.path.join(self.root, "out", "demo", self.pid + ".png")).getpixel(pt)
+        self.assertGreater(left[0], left[2])  # red half
+        self.assertGreater(right[2], right[0])  # blue half
+        ed = campaign.piece_editor(self.root, self.pid)
+        self.assertEqual(ed["pan"], {1: [1.0, 0.0]})
+        el = next(e for e in ed["elements"] if e["op"] == "photo")
+        self.assertGreater(el["slack"][0], 0)
+        campaign.set_piece_move(self.root, self.pid, {}, {1: [9, 0]}, {})
+        style = campaign.load_style(self.root, "demo")
+        self.assertEqual(style["pieces"][self.pid]["pan"], {1: [1.0, 0.0]})  # clamped
 
 
 if __name__ == "__main__":
