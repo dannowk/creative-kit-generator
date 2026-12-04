@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import yaml
 from PIL import Image
@@ -274,6 +275,159 @@ def piece_layout(root, piece_id):
             "elements": elements, "move": move}
 
 
+PHOTO_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def set_piece_photo(root, piece_id, rel):
+    """Per-piece background photo override (path relative to the campaign root).
+    Empty restores the photo the axis/concept mapping resolves."""
+    piece = next((p for p in _read_state(root).get("pieces") or []
+                  if p.get("id") == piece_id), None)
+    if piece is None:
+        raise ValueError(piece_id)
+    if rel:
+        rel = str(rel).replace("\\", "/")
+        full = os.path.realpath(os.path.join(root, rel))
+        if (not full.startswith(os.path.realpath(root) + os.sep)
+                or not os.path.isfile(full)
+                or os.path.splitext(full)[1].lower() not in PHOTO_EXT):
+            raise ValueError(rel)
+    concept = piece["concept"]
+    style = load_style(root, concept)
+    pm = style.setdefault("pieces", {}).setdefault(piece_id, {})
+    if rel:
+        pm["photo"] = rel
+    else:
+        pm.pop("photo", None)
+        if not pm:
+            style["pieces"].pop(piece_id, None)
+        if not style.get("pieces"):
+            style.pop("pieces", None)
+    save_style(root, concept, style)
+    return concept
+
+
+def piece_photos(root):
+    """Background candidates: every photo the campaign maps (axes + per concept) plus
+    approved generated assets — the pool the editor's background picker shows."""
+    camp = load_campaign(root)
+    rels = []
+    mappings = [camp.get("assets") or {}]
+    mappings += list((camp.get("assets_by_concept") or {}).values())
+    for m in mappings:
+        for rel in m.values():
+            if not isinstance(rel, str):
+                continue
+            path = rel if os.path.isabs(rel) else os.path.join(root, rel)
+            hits = [path] if os.path.isfile(path) else sorted(glob.glob(path))
+            for hit in hits:
+                if os.path.splitext(hit)[1].lower() in PHOTO_EXT:
+                    rels.append(os.path.relpath(hit, root))
+    from . import assets as _assets
+    for a in _assets.load(root).get("assets") or []:
+        if a.get("status") == "approved" and a.get("kind", "image") == "image":
+            if os.path.splitext(a["path"])[1].lower() in PHOTO_EXT:
+                rels.append(a["path"])
+    out, seen = [], set()
+    for rel in rels:
+        rel = rel.replace("\\", "/")
+        if rel not in seen:
+            seen.add(rel)
+            out.append({"path": rel, "name": os.path.basename(rel)})
+    return out
+
+
+def _photo_unit(layers, i):
+    """The layers that form one movable photo: the photo op, the effects targeting it
+    and the paste that places it (a photo with `at` places itself)."""
+    unit = {i}
+    if layers[i].get("at") is None:
+        for j in range(i + 1, len(layers)):
+            lj = layers[j]
+            if lj.get("op") == "paste":
+                unit.add(j)
+                break
+            if lj.get("target") == "photo":
+                unit.add(j)
+    return unit
+
+
+def piece_editor(root, piece_id, parts="all", move=None):
+    """Layout-editor assets: a base plate without the movable layers, one transparent
+    cutout per movable element at its original position, and the flattened preview with
+    offsets applied. `parts="preview"` re-renders only the preview (cutouts don't depend
+    on offsets); `move` overrides the saved offsets for an unsaved drag preview."""
+    camp = load_campaign(root)
+    brand = brand_for(camp)
+    piece = next((p for p in _read_state(root).get("pieces") or []
+                  if p.get("id") == piece_id), None)
+    if piece is None:
+        raise ValueError(piece_id)
+    cap = {}
+    run(camp, brand, only_ids=[piece_id], dry=True,
+        on_render=lambda name, img, trace, ctx: cap.update(img=img, trace=trace, ctx=ctx))
+    if not cap:
+        raise ValueError(piece_id)
+    ctx = cap["ctx"]
+    geo = ctx["geo"]
+    layers, _ = render._layers(ctx["spec"], geo)
+    movable = [e for e in cap["trace"].get("elements") or [] if e.get("i") is not None]
+    units = {}
+    for li, lj in enumerate(layers):
+        if lj.get("op") == "photo":
+            u = _photo_unit(layers, li)
+            units[li if lj.get("at") is not None else max(u)] = u
+    for e in movable:
+        units.setdefault(e["i"], {e["i"]})
+    skip = set().union(*units.values()) if units else set()
+    d = os.path.join(root, "review", "layout", piece_id)
+    os.makedirs(d, exist_ok=True)
+    kw = dict(photo=ctx["photo"], fx=ctx["fx"], logo=ctx["logo"], copy=ctx["copy"],
+              extra=ctx["extra"])
+    pstyle = piece_style(load_style(root, piece["concept"]), piece_id)
+    sp = _spec_path(camp, piece["concept"])
+    st = style_path(root, piece["concept"])
+    pp = ctx["photo_path"] or ""
+    sig = [os.path.getmtime(p) if os.path.isfile(p) else 0 for p in (sp, st, pp)]
+    sig += [pstyle.get("photo") or "", pp]
+    meta_p = os.path.join(d, "meta.json")
+    meta = {}
+    if os.path.isfile(meta_p):
+        with open(meta_p, encoding="utf-8") as f:
+            meta = json.load(f)
+    if parts == "preview" and meta.get("sig") == sig and meta.get("elements") is not None:
+        elements = meta["elements"]
+    else:
+        base = render.render(ctx["spec"], ctx["brand"], geo, skip=skip, **kw)
+        base.save(os.path.join(d, "base.png"), "PNG")
+        elements = []
+        for e in movable:
+            tr = {}
+            img = render.render(ctx["spec"], ctx["brand"], geo, trace=tr,
+                                only=units[e["i"]], **kw)
+            img.save(os.path.join(d, f"el-{e['i']}.png"), "PNG")
+            box = (tr.get("elements") or [e])[0]["box"]
+            elements.append({"i": e["i"], "op": e["op"], "label": e["label"], "box": box})
+        with open(meta_p, "w", encoding="utf-8") as f:
+            json.dump({"sig": sig, "elements": elements}, f)
+    if move is None:
+        move = pstyle.get("move") or {}
+    prev = render.render(ctx["spec"], ctx["brand"], geo, move=move, **kw)
+    prev.save(os.path.join(d, "preview.png"), "PNG")
+    v = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+    def url(name):
+        return "/img?path=" + quote(f"review/layout/{piece_id}/{name}", safe="") + f"&v={v}"
+
+    cur = pstyle.get("photo") or (os.path.relpath(pp, root).replace("\\", "/") if pp else "")
+    return {"id": piece_id, "concept": piece["concept"], "format": piece["format"],
+            "w": geo["w"], "h": geo["h"], "path": piece["path"], "move": pstyle.get("move") or {},
+            "base": url("base.png"), "preview": url("preview.png"),
+            "elements": [{**e, "src": url(f"el-{e['i']}.png")} for e in elements],
+            "photos": piece_photos(root), "photo": cur,
+            "photoOverride": pstyle.get("photo") or ""}
+
+
 MAX_REF = 15 * 1024 * 1024
 REF_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf")
 
@@ -340,7 +494,7 @@ def styled_brand(brand, style):
 
 
 def run(campaign, brand=None, only_concepts=None, only_formats=None, limit=None, dry=False,
-        only_ids=None, traces=None):
+        only_ids=None, traces=None, on_render=None):
     """Render the whole matrix. Returns the state the local UI consumes.
 
     `only_ids` restricts to the exact piece(s) — used in step 6 for the agent to recreate
@@ -400,6 +554,15 @@ def run(campaign, brand=None, only_concepts=None, only_formats=None, limit=None,
                     continue
                 trace = {}
                 pstyle = piece_style(cstyles[concept], name)
+                ov_photo = pstyle.get("photo")
+                if ov_photo:
+                    pp = os.path.join(root, ov_photo)
+                    if os.path.isfile(pp):
+                        c_photo = Image.open(pp).convert("RGB")
+                        c_path = pp
+                        c_fx = overrides.get(os.path.basename(pp))
+                        if c_fx is None:
+                            c_fx = P.subject_center(c_photo)
                 cb = styled_brand(cbrands[concept], pstyle)
                 if pstyle:
                     pbrands.append(cb)
@@ -408,6 +571,11 @@ def run(campaign, brand=None, only_concepts=None, only_formats=None, limit=None,
                                     move=pstyle.get("move"))
                 if traces is not None:
                     traces[name] = trace
+                if on_render is not None:
+                    on_render(name, img, trace,
+                              {"spec": spec, "brand": cb, "geo": geo, "photo": c_photo,
+                               "fx": c_fx, "photo_path": c_path, "logo": logo,
+                               "copy": merged, "extra": extra, "move": pstyle.get("move")})
                 findings = compliance.run(img, trace, cb)
                 rel = os.path.join(concept, f"{name}.png")
                 entry = {"id": name, "path": rel, "concept": concept, "format": fmt,

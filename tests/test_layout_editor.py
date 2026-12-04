@@ -86,5 +86,98 @@ class LayoutEditorTest(unittest.TestCase):
             campaign.set_piece_move(self.root, "nope", {0: [1, 1]})
 
 
+PHOTO_SPEC = {
+    "id": "demo", "needs_photo": True,
+    "layers": [
+        {"op": "paper", "color": "paper"},
+        {"op": "photo", "size": ["w", "h"]},
+        {"op": "grade", "target": "photo", "vignette": 0.3, "grain": 0},
+        {"op": "paste", "at": [0, 0]},
+        {"op": "text", "ref": "copy.hook", "at": ["m", "h*0.5"], "width": "w-2*m",
+         "max_h": "h*0.3", "size": "round(scale*0.08)", "color": "white"},
+    ],
+}
+
+
+class LayoutEditorPhotoTest(unittest.TestCase):
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="ck-layout-photo-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        os.makedirs(os.path.join(self.root, "assets"))
+        Image.new("RGB", (64, 64), (200, 30, 30)).save(os.path.join(self.root, "assets", "a.png"))
+        Image.new("RGB", (64, 64), (30, 30, 200)).save(os.path.join(self.root, "assets", "b.png"))
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(PHOTO_SPEC, f)
+        camp = {**CAMPAIGN, "assets": {"default": "assets/a.png"}}
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump(camp, f)
+        c = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(c)
+        state = campaign.run(c, self.brand)
+        self.pid = state["pieces"][0]["id"]
+
+    def _photo_el(self, lay):
+        return next(e for e in lay["elements"] if e["op"] == "photo")
+
+    def test_photo_is_movable_and_cutout_exists(self):
+        ed = campaign.piece_editor(self.root, self.pid)
+        el = self._photo_el(ed)
+        self.assertEqual(el["i"], 3)  # the paste layer places the graded photo
+        d = os.path.join(self.root, "review", "layout", self.pid)
+        for name in ("base.png", "preview.png", f"el-{el['i']}.png"):
+            self.assertTrue(os.path.isfile(os.path.join(d, name)), name)
+        from PIL import Image
+        base = Image.open(os.path.join(d, "base.png"))
+        prev = Image.open(os.path.join(d, "preview.png"))
+        solo = Image.open(os.path.join(d, f"el-{el['i']}.png"))
+        self.assertEqual(solo.mode, "RGBA")
+        self.assertNotEqual(base.getpixel((540, 540)), prev.getpixel((540, 540)))
+        self.assertEqual(solo.getpixel((540, 540))[3], 255)
+        self.assertEqual(base.getpixel((540, 540))[3] if base.mode == "RGBA" else 255, 255)
+
+    def test_photo_move_shifts_box(self):
+        before = self._photo_el(campaign.piece_layout(self.root, self.pid))["box"]
+        campaign.set_piece_move(self.root, self.pid, {3: [30, 20]})
+        after = self._photo_el(campaign.piece_layout(self.root, self.pid))["box"]
+        self.assertEqual(after[0], before[0] + 30)
+        self.assertEqual(after[1], before[1] + 20)
+
+    def test_editor_boxes_ignore_saved_move(self):
+        orig = self._photo_el(campaign.piece_editor(self.root, self.pid))["box"]
+        campaign.set_piece_move(self.root, self.pid, {3: [30, 20]})
+        ed = campaign.piece_editor(self.root, self.pid)
+        self.assertEqual(tuple(self._photo_el(ed)["box"]), tuple(orig))
+        self.assertEqual(ed["move"], {3: [30, 20]})
+
+    def test_background_override_and_pool(self):
+        ed = campaign.piece_editor(self.root, self.pid)
+        self.assertIn("assets/a.png", [p["path"] for p in ed["photos"]])
+        self.assertEqual(ed["photo"], "assets/a.png")
+        self.assertEqual(ed["photoOverride"], "")
+        campaign.set_piece_photo(self.root, self.pid, "assets/b.png")
+        camp = campaign.load_campaign(self.root)
+        state = campaign.run(camp, self.brand, only_ids=[self.pid])
+        piece = next(p for p in state["pieces"] if p["id"] == self.pid)
+        self.assertEqual(piece["asset"], "b.png")
+        ed = campaign.piece_editor(self.root, self.pid)
+        self.assertEqual(ed["photoOverride"], "assets/b.png")
+        campaign.set_piece_photo(self.root, self.pid, "")
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn(self.pid, style.get("pieces") or {})
+
+    def test_unsaved_preview_does_not_persist(self):
+        campaign.piece_editor(self.root, self.pid, parts="preview", move={4: [60, 0]})
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn("move", (style.get("pieces") or {}).get(self.pid, {}))
+
+    def test_photo_override_rejects_traversal_and_unknown(self):
+        with self.assertRaises(ValueError):
+            campaign.set_piece_photo(self.root, self.pid, "../evil.png")
+        with self.assertRaises(ValueError):
+            campaign.set_piece_photo(self.root, "nope", "assets/a.png")
+
+
 if __name__ == "__main__":
     unittest.main()

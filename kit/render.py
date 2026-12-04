@@ -89,7 +89,7 @@ def _ref(value, ctx):
 
 
 def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=None, trace=None,
-           transparent=False, move=None):
+           transparent=False, move=None, only=None, skip=None):
     """Render one piece. `photo` is the already-opened image; `fx` the subject center (0..1).
 
     If `trace` is a dict, it receives the face box and the rectangles of each element —
@@ -100,6 +100,9 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
 
     `move` maps a layer index to an (dx, dy) pixel offset applied to that layer's position —
     the per-piece layout editor writes these, so a drag survives the next re-render.
+
+    `skip` drops those layer indices (the editor's base plate, without movable elements);
+    `only` renders just those indices over transparency (one element cutout per layer).
     """
     copy = copy or {}
     move = move or {}
@@ -111,7 +114,8 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             ctx[k] = copy.get(k, brand.data.get(k, ""))
 
     w, h = geo["w"], geo["h"]
-    if transparent:
+    solo = only is not None
+    if transparent or solo:
         canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     else:
         canvas = Image.new("RGB", (w, h), brand.color(spec.get("background", "black")))
@@ -161,7 +165,12 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
         op = layer.get("op")
         if op is None:
             continue
-        if transparent and op in BG_OPS:
+        if skip and li in skip:
+            continue
+        if solo:
+            if li not in only:
+                continue
+        elif transparent and op in BG_OPS:
             continue
 
         if op == "canvas":
@@ -209,15 +218,20 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
                 surface = P.resize_and_crop(photo, (pw, ph))
             if layer.get("at") is not None:
                 at = tuple(round(x) for x in pos(layer["at"]))
-                canvas.paste(surface, at)
+                canvas.paste(surface.convert("RGBA") if canvas.mode == "RGBA" else surface, at)
                 _record_face(trace, layer, at, pw, ph, fx)
+                trace["elements"].append({"i": li, "op": "photo", "label": "Photo",
+                                          "box": (at[0], at[1], at[0] + pw, at[1] + ph)})
                 surface = None
 
         elif op == "paste":
             if surface is not None:
                 at = tuple(round(x) for x in pos(layer.get("at", [0, 0])))
-                canvas.paste(surface, at)
+                canvas.paste(surface.convert("RGBA") if canvas.mode == "RGBA" else surface, at)
                 _record_face(trace, last_photo, at, surface.width, surface.height, fx)
+                trace["elements"].append({"i": li, "op": "photo", "label": "Photo",
+                                          "box": (at[0], at[1], at[0] + surface.width,
+                                                  at[1] + surface.height)})
                 surface = None
 
         elif op == "grade":
@@ -472,7 +486,7 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
         else:
             raise ValueError(f"unknown op in spec '{spec.get('id')}': {op}")
 
-    return canvas.convert("RGBA") if transparent else canvas.convert("RGB")
+    return canvas.convert("RGBA") if (transparent or solo) else canvas.convert("RGB")
 
 
 def _corner_at(corner, w, h, tw, th):
