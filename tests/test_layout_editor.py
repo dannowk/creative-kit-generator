@@ -458,5 +458,122 @@ class CloseupViewTest(unittest.TestCase):
         self.assertGreater(bottom[2], bottom[0])  # blue half
 
 
+class SaveRenderSplitTest(unittest.TestCase):
+    """Save persists adjustments without touching the piece PNG; Render (piece_layout
+    with touch=True) re-renders in place, keeps the approval and stamps a fresh
+    updated_at so the review grid's cache-busted URL loads the new image."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="ck-save-render-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(SPEC, f)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump(CAMPAIGN, f)
+        camp = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(camp)
+        state = campaign.run(camp, self.brand)
+        self.pid = state["pieces"][0]["id"]
+        self.png = os.path.join(self.root, "out", "demo", self.pid + ".png")
+
+    def _piece(self):
+        return next(p for p in campaign._read_state(self.root)["pieces"] if p["id"] == self.pid)
+
+    def _approve(self):
+        state = campaign._read_state(self.root)
+        for p in state["pieces"]:
+            if p["id"] == self.pid:
+                p.update(status="approved", delivered=True, delivery_path="x",
+                         updated_at="2026-01-01T00:00:00Z")
+        with open(os.path.join(self.root, "state.json"), "w", encoding="utf-8") as f:
+            json.dump(state, f)
+
+    def _text_index(self):
+        lay = campaign.piece_layout(self.root, self.pid)
+        return next(e for e in lay["elements"] if e["op"] == "text")["i"]
+
+    def test_save_only_keeps_png(self):
+        ti = self._text_index()
+        with open(self.png, "rb") as f:
+            before = f.read()
+        campaign.set_piece_move(self.root, self.pid, {ti: [60, 40]})
+        with open(self.png, "rb") as f:
+            self.assertEqual(f.read(), before)
+        style = campaign.load_style(self.root, "demo")
+        self.assertEqual(style["pieces"][self.pid]["move"], {ti: [60, 40]})
+
+    def test_render_updates_png_keeps_approval_and_touches(self):
+        self._approve()
+        ti = self._text_index()
+        with open(self.png, "rb") as f:
+            before = f.read()
+        campaign.set_piece_move(self.root, self.pid, {ti: [60, 40]})
+        campaign.piece_layout(self.root, self.pid, touch=True)
+        with open(self.png, "rb") as f:
+            self.assertNotEqual(f.read(), before)
+        p = self._piece()
+        self.assertEqual(p["status"], "approved")
+        self.assertTrue(p["delivered"])
+        self.assertEqual(p["delivery_path"], "x")
+        self.assertNotEqual(p["updated_at"], "2026-01-01T00:00:00Z")
+
+    def test_layout_without_touch_keeps_updated_at(self):
+        self._approve()
+        campaign.piece_layout(self.root, self.pid)
+        self.assertEqual(self._piece()["updated_at"], "2026-01-01T00:00:00Z")
+
+
+class PanUnitKeyTest(unittest.TestCase):
+    """With photo+grade+paste the editor exposes the unit by its paste layer index;
+    pan saved under that key must still reach the photo crop in the final render."""
+
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="ck-pan-unit-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        os.makedirs(os.path.join(self.root, "assets"))
+        img = Image.new("RGB", (64, 64))
+        for y in range(64):
+            for x in range(64):
+                img.putpixel((x, y), (200, 30, 30) if y < 32 else (30, 30, 200))
+        img.save(os.path.join(self.root, "assets", "a.png"))
+        spec = {"id": "demo", "needs_photo": True, "layers": [
+            {"op": "paper", "color": "paper"},
+            {"op": "photo", "size": ["w", "h*0.6"]},
+            {"op": "grade", "target": "photo", "vignette": 0, "grain": 0},
+            {"op": "paste", "at": [0, 0]},
+        ]}
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(spec, f)
+        camp = {**CAMPAIGN, "assets": {"default": "assets/a.png"}}
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump(camp, f)
+        c = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(c)
+        state = campaign.run(c, self.brand)
+        self.pid = state["pieces"][0]["id"]
+
+    def test_pan_by_exposed_unit_key_changes_render(self):
+        from PIL import Image
+        lay = campaign.piece_layout(self.root, self.pid)
+        ed = campaign.piece_editor(self.root, self.pid)
+        el = next(e for e in ed["elements"] if e["op"] == "photo")
+        self.assertEqual(el["i"], 3)  # paste layer, not the photo layer (1)
+        self.assertGreater(el["slack"][1], 0)
+        pt = (lay["w"] // 2, round(lay["h"] * 0.6) // 2)
+        png = os.path.join(self.root, "out", "demo", self.pid + ".png")
+        camp = campaign.load_campaign(self.root)
+        campaign.set_piece_move(self.root, self.pid, {}, {el["i"]: [0, -1]}, {})
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        top = Image.open(png).getpixel(pt)
+        campaign.set_piece_move(self.root, self.pid, {}, {el["i"]: [0, 1]}, {})
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        bottom = Image.open(png).getpixel(pt)
+        self.assertGreater(top[0], top[2])  # red half
+        self.assertGreater(bottom[2], bottom[0])  # blue half
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -120,8 +120,9 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
     `skip` drops those layer indices (the editor's base plate, without movable elements);
     `only` renders just those indices over transparency (one element cutout per layer).
 
-    `pan` maps a photo layer index to an (fx, fy) fraction (-1..1) shifting the crop window
-    inside the frame — moving the image, not the frame. `z` maps a movable layer index to a
+    `pan` maps a photo layer index (or the editor's exposed unit index) to an (fx, fy)
+    fraction (-1..1) shifting the crop window inside the frame — moving the image, not
+    the frame. `z` maps a movable layer index to a
     stacking rank: elements composite in rank order over the base plate (front/back control).
     """
     copy = copy or {}
@@ -185,6 +186,16 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
     v["ybias45"] = float(ctx.get("ybias45", 0) or 0)
     v["ybias"] = float(ctx.get("ybias", 0) or 0)  # per-piece crop nudge (subject.json "<asset>@ybias")
     layers, spec_vars = _layers(spec, geo)
+    if pan:
+        # The editor keys photo pan by the exposed unit index (the paste layer when the
+        # photo has no `at`); the crop happens at the photo layer — bridge the two.
+        bridged = dict(pan)
+        for key, unit in movable_units(layers).items():
+            if key in pan:
+                for li in sorted(unit):
+                    if layers[li].get("op") == "photo":
+                        bridged.setdefault(li, pan[key])
+        pan = bridged
     for name, expr in spec_vars.items():
         v[name] = evaluate(expr, v)
 

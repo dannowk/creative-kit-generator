@@ -256,24 +256,31 @@ def set_piece_move(root, piece_id, move, pan=None, z=None):
     return concept
 
 
-def piece_layout(root, piece_id):
+def piece_layout(root, piece_id, touch=False):
     """Re-render one piece in place and return its movable elements (layer index, op,
     label, pixel box) plus the current offsets — what the layout editor draws handles on.
-    Approval status is preserved: repositioning is not a re-approval."""
+    Approval status is preserved: repositioning is not a re-approval. `touch` stamps a
+    fresh updated_at so the review grid's cache-busted image URL picks up the new PNG."""
     camp = load_campaign(root)
     brand = brand_for(camp)
     piece = next((p for p in _read_state(root).get("pieces") or []
                   if p.get("id") == piece_id), None)
     if piece is None:
         raise ValueError(piece_id)
-    keep = {k: piece[k] for k in ("status", "delivered", "delivery_path", "note",
-                                  "updated_at", "updated_by", "decided_at") if k in piece}
+    keep_keys = ["status", "delivered", "delivery_path", "note",
+                 "updated_at", "updated_by", "decided_at"]
+    if touch:
+        keep_keys.remove("updated_at")
+    keep = {k: piece[k] for k in keep_keys if k in piece}
     traces = {}
     run(camp, brand, only_ids=[piece_id], traces=traces)
     state = _read_state(root)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for p in state.get("pieces") or []:
         if p.get("id") == piece_id:
             p.update(keep)
+            if touch:
+                p["updated_at"] = now
     with open(os.path.join(root, "state.json"), "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2, ensure_ascii=False)
     sync_requests(root, state)
