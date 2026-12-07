@@ -149,6 +149,8 @@ dialog img{max-width:88vw;max-height:82vh;display:block;border-radius:8px}
 dialog#zoom img{max-height:74vh}
 .zoombar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px 4px 4px}
 .layoutdlg{max-width:min(1180px,96vw);width:min(1180px,96vw);padding:0;border:1px solid var(--line);box-shadow:0 24px 70px rgba(12,34,68,.32)}
+#lymotiondlg{max-width:min(720px,94vw);width:min(720px,94vw)}
+#lymotionvid{width:100%;max-height:60vh;background:#0b0e10;border-radius:8px;display:block}
 .lyhead{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fff,#f7f9fc)}
 .lyhead h3{margin:0;font-size:17px}
 .lyhint{margin:0;padding:10px 18px 0;font-size:13px}
@@ -772,9 +774,9 @@ def review_page():
 <span class="meta" id="lyzoomval">100%</span></div>
 </div>
 <div class="lycol lycolb">
-<p class="meta" style="margin:6px 0 0">{i18n.t('rv.js.ed.background')}</p>
+<p class="meta" style="margin:6px 0 0" id="lybglabel">{i18n.t('rv.js.ed.background')}</p>
 <div class="lyphotos" id="lyphotos"></div>
-<p class="meta lybghint">{i18n.t('rv.js.ed.bghint')}</p>
+<p class="meta lybghint" id="lybghint">{i18n.t('rv.js.ed.bghint')}</p>
 <div class="lyfoot">
 <div class="lyhist">
 <button class="btn" id="lyundo" onclick="lyUndo()" disabled>↩ {i18n.t('rv.js.ed.undo')}</button>
@@ -789,6 +791,7 @@ def review_page():
 <button class="btn" id="lysave" onclick="lySave()">{i18n.t('rv.js.ed.save')}</button>
 </div>
 <div class="lyactions single">
+<button class="btn" id="lymotion" onclick="lyMotion()" hidden>▶ {i18n.t('rv.js.ed.motion')}</button>
 <a class="btn" id="lyexport" download>{i18n.t('rv.js.ed.export')}</a>
 <button class="btn" id="lysvg" onclick="lyDownloadSvg()">{i18n.t('rv.js.ed.svg')}</button>
 </div>
@@ -807,6 +810,14 @@ def review_page():
 <button class="btn" onclick="lyGuardSave()">{i18n.t('rv.js.ed.gsave')}</button>
 <button class="btn no" onclick="lyGuardDiscard()">{i18n.t('rv.js.ed.gdiscard')}</button>
 <button class="btn" onclick="document.getElementById('lyguard').close()">{i18n.t('rv.js.ed.gcancel')}</button>
+</div></div></dialog>
+<dialog id="lymotiondlg"><div class="msgbody">
+<h3>{i18n.t('rv.js.ed.motiontitle')}</h3>
+<p class="desc">{i18n.t('rv.js.ed.motionhint')}</p>
+<video id="lymotionvid" controls loop muted playsinline></video>
+<div class="guardbtns">
+<button class="btn" onclick="lyMotionClose()">✕ {i18n.t('rv.js.ed.close')}</button>
+</div>
 </div></div></dialog>
 """ + _modal() + _rule_alarm("rv.js") + _provider_alarm() + _JS_UTIL + _flow_js("visual", "review") + _inject("rv.js") + _provider_inject() + _RULE_JS + """
 <script>
@@ -1028,7 +1039,7 @@ function draw(){
         <div class="row">
           <button class="btn ok" onclick="decide('${p.id}','approved')">${T.approve}</button>
           <button class="btn no" onclick="decide('${p.id}','rejected')">${T.reject}</button>
-          <button class="btn" onclick="regen('${p.id}')">${T.redo}</button>${isVid?"":`<button class="btn" onclick="openLayout('${jsq(p.id)}')">${T.editlayout}</button>`}</div>
+          <button class="btn" onclick="regen('${p.id}')">${T.redo}</button><button class="btn" onclick="openLayout('${jsq(p.id)}')">${T.editlayout}</button></div>
         ${finds?`<ul class="findings">${finds}</ul>`:""}
       </div></div>`;
   }).join("");
@@ -1059,6 +1070,7 @@ async function regen(id){
   notify(T.regentoast);
 }
 let lyId=null, lyData=null, lyMoves={}, lyPan={}, lyZ={}, lyPhotoZ={}, lySize={}, lyMode="frame", lySel=new Set(), lyPrimary=null, lyScale=1, lyZoomPct=100;
+let lyKind="image";
 let lyFlat=true, lyPrevTimer=null, lyPrevSeq=0;
 let lyHist=[], lyFut=[], lyLastKey="", lyLastPush=0;
 let lyBaseSig="", lyPhotoPending=false;
@@ -1089,7 +1101,7 @@ function lyHistBtns(){
   if(u) u.disabled=!lyHist.length; if(r) r.disabled=!lyFut.length;
 }
 async function openLayout(id){
-  lyId=id; lyData=null; lyMoves={}; lyPan={}; lyZ={}; lyPhotoZ={}; lySize={}; lyMode="frame"; lySel=new Set(); lyPrimary=null; lyZoomPct=100;
+  lyId=id; lyData=null; lyKind="image"; lyMotionClose(); lyMoves={}; lyPan={}; lyZ={}; lyPhotoZ={}; lySize={}; lyMode="frame"; lySel=new Set(); lyPrimary=null; lyZoomPct=100;
   lyHist=[]; lyFut=[]; lyLastKey=""; lyHistBtns(); lyPhotoPending=false;
   document.getElementById("lyzoom").value=100; document.getElementById("lyzoomval").textContent="100%";
   document.getElementById("lymsg").textContent=T["ed.loading"];
@@ -1104,7 +1116,7 @@ async function openLayout(id){
   lyInit(j);
 }
 function lyInit(d){
-  lyData=d; lyMoves={}; for(const k in (d.move||{})) lyMoves[k]=d.move[k].slice();
+  lyData=d; lyKind=d.kind||"image"; lyMoves={}; for(const k in (d.move||{})) lyMoves[k]=d.move[k].slice();
   lyPan={}; for(const k in (d.pan||{})) lyPan[k]=d.pan[k].slice();
   lyZ={}; for(const k in (d.z||{})) lyZ[k]=d.z[k];
   lyPhotoZ={}; for(const k in (d.zoom||{})) lyPhotoZ[k]=d.zoom[k];
@@ -1126,6 +1138,12 @@ function lyInit(d){
   document.getElementById("lysave").disabled=!els.length;
   document.getElementById("lyrender").disabled=!els.length;
   document.getElementById("lymsg").textContent=els.length?"":T["ed.none"];
+  document.getElementById("lybglabel").textContent=lyKind==="video"?T["ed.backgroundvideo"]:T["ed.background"];
+  document.querySelector(".lyhint").textContent=lyKind==="video"?T["ed.hintvideo"]:T["ed.hint"];
+  document.getElementById("lybghint").textContent=lyKind==="video"?T["ed.bghintvideo"]:T["ed.bghint"];
+  document.getElementById("lysvg").textContent=lyKind==="video"?T["ed.overlaypng"]:T["ed.svg"];
+  document.getElementById("lymotion").hidden=lyKind!=="video";
+  lyMotionRefresh();
   lyPhotos(d);
   lyFlat=true; lyApplyMode(); lyRender();
 }
@@ -1146,10 +1164,10 @@ function lyZList(){
     lab.textContent=(e.label||e.op)+" · "+e.op; lab.title=T["ed.zpick"];
     lab.onclick=()=>lyPick(String(e.i));
     const up=document.createElement("button"); up.type="button"; up.className="btn lyzbtn";
-    up.textContent="▲"; up.title=T["ed.forward"]; up.disabled=idx===0;
+    up.textContent="▲"; up.title=e.fixed?T["ed.capfixed"]:T["ed.forward"]; up.disabled=idx===0||!!e.fixed;
     up.onclick=()=>lyZMove(e.i,1);
     const dn=document.createElement("button"); dn.type="button"; dn.className="btn lyzbtn";
-    dn.textContent="▼"; dn.title=T["ed.back"]; dn.disabled=idx===els.length-1;
+    dn.textContent="▼"; dn.title=e.fixed?T["ed.capfixed"]:T["ed.back"]; dn.disabled=idx===els.length-1||!!e.fixed;
     dn.onclick=()=>lyZMove(e.i,-1);
     row.append(lab,up,dn); box.appendChild(row);
   });
@@ -1157,6 +1175,7 @@ function lyZList(){
 function lyZMove(i,dir){
   const els=lyOrder(); const idx=els.findIndex(e=>String(e.i)===String(i));
   const j=idx+dir; if(j<0||j>=els.length) return;
+  if(els[idx].fixed||els[j].fixed) return;
   lyPush("z");
   const a=els[idx], b=els[j];
   const ra=lyZ[a.i]!=null?lyZ[a.i]:a.i, rb=lyZ[b.i]!=null?lyZ[b.i]:b.i;
@@ -1288,7 +1307,7 @@ function lyPhotos(d){
   (d.photos||[]).forEach(ph=>{
     const b=document.createElement("button"); b.type="button";
     b.className="lyphoto"+(ph.path===cur?" on":""); b.title=ph.name;
-    b.innerHTML=`<img src="/img?path=${encodeURIComponent(ph.path)}" alt="">`;
+    b.innerHTML=`<img src="${ph.thumb||("/img?path="+encodeURIComponent(ph.path))}" alt="">`;
     b.onclick=()=>lyPhoto(ph.path);
     box.appendChild(b);
   });
@@ -1299,7 +1318,7 @@ async function lyPhoto(rel){
   const {ok,j}=await pj("/piece-photo",{method:"POST",body:JSON.stringify({id:lyId,photo:rel})});
   if(!ok){document.getElementById("lymsg").textContent=j.error||T["ed.failed"];return;}
   lyPhotoPending=true;
-  lyInit(j); document.getElementById("lymsg").textContent=T["ed.bgset"]; load();
+  lyInit(j); document.getElementById("lymsg").textContent=T[lyKind==="video"?"ed.bgsetvideo":"ed.bgset"]; load();
 }
 function lyApplyMode(){
   document.getElementById("lyimg").style.visibility=lyFlat?"visible":"hidden";
@@ -1538,6 +1557,21 @@ async function lyRenderPiece(){
   lyInit(j); document.getElementById("lymsg").textContent=T["ed.rendered"];
   notify(T["ed.rendered"]); load(); return true;
 }
+function lyMotionRefresh(){
+  const v=document.getElementById("lymotionvid");
+  if(!v||lyKind!=="video"||!lyData||!lyData.motion) return;
+  if(v.dataset.src!==lyData.motion){ v.dataset.src=lyData.motion; v.src=lyData.motion; }
+}
+function lyMotion(){
+  if(lyKind!=="video"||!lyData) return;
+  lyMotionRefresh();
+  document.getElementById("lymotiondlg").showModal();
+  document.getElementById("lymotionvid").play().catch(()=>{});
+}
+function lyMotionClose(){
+  const d=document.getElementById("lymotiondlg");
+  if(d&&d.open){ document.getElementById("lymotionvid").pause(); d.close(); }
+}
 async function lyDownloadSvg(){
   if(!lyId) return;
   const b=document.getElementById("lysvg"); b.disabled=true;
@@ -1545,6 +1579,12 @@ async function lyDownloadSvg(){
   const {ok,j}=await pj("/piece-svg",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ,size:lySize})});
   b.disabled=false;
   if(!ok){document.getElementById("lymsg").textContent=j.error||T["ed.failed"];return;}
+  if(lyKind==="video"){
+    const a=document.createElement("a"); a.href=j.overlay; a.download=lyId+"-overlay.png";
+    document.body.appendChild(a); a.click(); a.remove();
+    document.getElementById("lymsg").textContent=T["ed.overlaydone"];
+    return;
+  }
   const blob=new Blob([j.svg],{type:"image/svg+xml"});
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=lyId+".svg";
   document.body.appendChild(a); a.click(); a.remove();
@@ -1553,6 +1593,7 @@ async function lyDownloadSvg(){
 }
 function closeLayout(){
   if(document.getElementById("layout").open&&(lyDirty()||lyPhotoPending)){
+    document.querySelector("#lyguard .desc").textContent=T[lyKind==="video"?"ed.gtextvideo":"ed.gtext"];
     document.getElementById("lyguard").showModal(); return;
   }
   lyCloseNow();

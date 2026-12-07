@@ -4,8 +4,10 @@ The axes (product, region, audience, language) replace the hardcoded regions×pr
 the cartesian product and the file name come from brand.yaml, not from code.
 """
 
+import base64
 import copy
 import hashlib
+import io
 import itertools
 import json
 import os
@@ -13,13 +15,14 @@ import glob
 import re
 import shutil
 import sys
+import tempfile
 from datetime import datetime, timezone
 from urllib.parse import quote
 
 import yaml
 from PIL import Image
 
-from . import compliance, formats, onboard, primitives as P, render, rules
+from . import compliance, formats, i18n, onboard, primitives as P, render, rules
 from .brand import Brand, load_brand
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -280,8 +283,14 @@ def piece_layout(root, piece_id, touch=False):
                   if p.get("id") == piece_id), None)
     if piece is None:
         raise ValueError(piece_id)
+    if piece.get("kind") == "video":
+        from . import video
+        video.rebuild_piece(root, piece_id, touch=touch)
+        return piece_editor(root, piece_id)
     keep_keys = ["status", "delivered", "delivery_path", "note",
                  "updated_at", "updated_by", "decided_at"]
+    if piece.get("status") == "blocked":
+        keep_keys.remove("status")
     if touch:
         keep_keys.remove("updated_at")
     keep = {k: piece[k] for k in keep_keys if k in piece}
@@ -310,29 +319,33 @@ def piece_layout(root, piece_id, touch=False):
 
 
 PHOTO_EXT = (".png", ".jpg", ".jpeg", ".webp")
+VIDEO_EXT = (".mp4", ".mov", ".webm", ".m4v")
 
 
 def set_piece_photo(root, piece_id, rel):
-    """Per-piece background photo override (path relative to the campaign root).
-    Empty restores the photo the axis/concept mapping resolves."""
+    """Per-piece background override (path relative to the campaign root): the photo for
+    image pieces, the source clip for video pieces. Empty restores the mapped default."""
     piece = next((p for p in _read_state(root).get("pieces") or []
                   if p.get("id") == piece_id), None)
     if piece is None:
         raise ValueError(piece_id)
+    is_vid = piece.get("kind") == "video"
+    key = "video" if is_vid else "photo"
+    exts = VIDEO_EXT if is_vid else PHOTO_EXT
     if rel:
         rel = str(rel).replace("\\", "/")
         full = os.path.realpath(os.path.join(root, rel))
         if (not full.startswith(os.path.realpath(root) + os.sep)
                 or not os.path.isfile(full)
-                or os.path.splitext(full)[1].lower() not in PHOTO_EXT):
+                or os.path.splitext(full)[1].lower() not in exts):
             raise ValueError(rel)
     concept = piece["concept"]
     style = load_style(root, concept)
     pm = style.setdefault("pieces", {}).setdefault(piece_id, {})
     if rel:
-        pm["photo"] = rel
+        pm[key] = rel
     else:
-        pm.pop("photo", None)
+        pm.pop(key, None)
         if not pm:
             style["pieces"].pop(piece_id, None)
         if not style.get("pieces"):
@@ -371,6 +384,166 @@ def piece_photos(root):
     return out
 
 
+def piece_videos(root):
+    """Source-video candidates for the video editor's background picker: every generated
+    video asset plus the clips the campaign's video block maps, each with a small poster."""
+    from . import video
+    camp = load_campaign(root)
+    rels = []
+    src = (camp.get("video") or {}).get("source")
+    if isinstance(src, str):
+        rels.append(src)
+    elif isinstance(src, dict):
+        rels += [v for v in src.values() if isinstance(v, str)]
+    for p in (camp.get("video") or {}).get("concat") or []:
+        rels.append(p)
+    for p in sorted(glob.glob(os.path.join(root, "assets", "*"))):
+        if os.path.splitext(p)[1].lower() in VIDEO_EXT:
+            rels.append(os.path.relpath(p, root).replace("\\", "/"))
+    for a in assets_manifest_videos(root):
+        rels.append(a)
+    out, seen = [], set()
+    for rel in rels:
+        rel = str(rel).replace("\\", "/")
+        full = rel if os.path.isabs(rel) else os.path.join(root, rel)
+        if rel in seen or not os.path.isfile(full):
+            continue
+        seen.add(rel)
+        out.append({"path": rel, "name": os.path.basename(rel),
+                    "thumb": video_thumb(root, full)})
+    return out
+
+
+def assets_manifest_videos(root):
+    from . import assets
+    return [a["path"] for a in assets.load(root).get("assets", [])
+            if a.get("kind") == "video"]
+
+
+def video_thumb(root, full):
+    """Cached 160px poster of a source clip, so the picker shows frames, not broken imgs."""
+    from . import video
+    key = hashlib.sha1(f"{full}:{os.path.getmtime(full)}:{os.path.getsize(full)}"
+                       .encode()).hexdigest()[:16]
+    d = os.path.join(root, "review", "layout", "_vt")
+    os.makedirs(d, exist_ok=True)
+    dest = os.path.join(d, key + ".png")
+    if not os.path.isfile(dest):
+        with tempfile.TemporaryDirectory() as td:
+            f = video.frame_at(full, video.probe(full)["duration"] / 2,
+                               os.path.join(td, "f.png"))
+            im = Image.open(f).convert("RGB")
+            im.resize((max(1, round(im.width * 160 / im.height)), 160),
+                      Image.LANCZOS).save(dest)
+    return "/img?path=" + quote(os.path.relpath(dest, root).replace("\\", "/"), safe="")
+
+
+def video_editor(root, camp, brand, piece, parts="all", move=None, pan=None, z=None,
+                 zoom=None, size=None):
+    """Layout-editor assets for a VIDEO piece: base plate = one reframed frame without
+    overlay/captions; cutouts = the brand overlay's movable layers plus the captions block
+    as one extra element (index cap_i) that moves and scales like the others; preview =
+    frame + overlay + captions with the offsets applied. Same contract as piece_editor."""
+    from . import video
+    pid = piece["id"]
+    concept, fmt = piece["concept"], piece["format"]
+    pstyle = piece_style(load_style(root, concept), pid)
+    combo = piece.get("axes") or {}
+    src = video.resolve_source(camp, combo)
+    override = pstyle.get("video")
+    if override:
+        src = override if os.path.isabs(override) else os.path.join(root, override)
+    if not src or not os.path.isfile(src):
+        raise ValueError(pid)
+    segments = video.resolve_segments(camp, src)
+    spec = render.load_spec(_spec_path(camp, concept))
+    geo = formats.geometry(fmt, brand)
+    geo_ov = video.overlay_geo(geo, bool(segments))
+    cap_i = video.cap_index(spec, geo_ov)
+    logo = Image.open(brand.logo_path).convert("RGBA") if brand.logo_path else None
+    merged, extra = video.copy_extra(camp, brand, combo, concept)
+    fx = video.subject_fx(src)
+    anchor = video._photo_anchor(spec, geo)
+    target = anchor["tx"] if anchor and geo["wide"] else None
+    d = os.path.join(root, "review", "layout", pid)
+    os.makedirs(d, exist_ok=True)
+    sp, st = _spec_path(camp, concept), style_path(root, concept)
+    cap_cfg = (camp.get("video") or {}).get("captions", "off")
+    sig = [os.path.getmtime(p) if os.path.isfile(p) else 0 for p in (sp, st, src)]
+    sig += [override or "", json.dumps(cap_cfg, sort_keys=True), "veditor1"]
+    meta_p = os.path.join(d, "meta.json")
+    meta = {}
+    if os.path.isfile(meta_p):
+        with open(meta_p, encoding="utf-8") as f:
+            meta = json.load(f)
+    sample = None
+    if segments:
+        mid = (piece.get("duration") or 5) / 2
+        sample = next((s for s in segments if s["start"] <= mid <= s["end"]), segments[0])
+    if parts == "preview" and meta.get("sig") == sig and meta.get("elements") is not None:
+        elements = meta["elements"]
+    else:
+        video.clean_frame(src, geo, fx, target=target, dest=os.path.join(d, "base.png"))
+        tr = {}
+        render.render(spec, brand, geo_ov, logo=logo, copy=merged, extra=extra,
+                      transparent=True, trace=tr)
+        movable = [e for e in tr.get("elements") or [] if e.get("i") is not None]
+        units = render.movable_units(render._layers(spec, geo_ov)[0])
+        for e in movable:
+            units.setdefault(e["i"], {e["i"]})
+        elements = []
+        for e in movable:
+            tr2 = {}
+            img = render.render(spec, brand, geo_ov, logo=logo, copy=merged, extra=extra,
+                                transparent=True, only=units[e["i"]], trace=tr2)
+            img.save(os.path.join(d, f"el-{e['i']}.png"), "PNG")
+            elements.append({"i": e["i"], "op": e["op"], "label": e["label"],
+                             "box": (tr2.get("elements") or [e])[0]["box"]})
+        if sample:
+            box = video.caption_box(sample["text"], geo_ov, brand)
+            video.caption_png(sample["text"], geo_ov, brand).save(
+                os.path.join(d, f"el-{cap_i}.png"), "PNG")
+            elements.append({"i": cap_i, "op": "captions",
+                             "label": i18n.t("rv.js.ed.captions"), "box": box,
+                             "fixed": True})
+        with open(meta_p, "w", encoding="utf-8") as f:
+            json.dump({"sig": sig, "elements": elements}, f)
+    eff_move = (pstyle.get("move") or {}) if move is None else move
+    eff_z = (pstyle.get("z") or {}) if z is None else z
+    eff_size = (pstyle.get("size") or {}) if size is None else size
+    key = hashlib.sha1(json.dumps([sig, eff_move, eff_z, eff_size],
+                                  sort_keys=True).encode()).hexdigest()[:16]
+    zc = os.path.join(d, "zc")
+    os.makedirs(zc, exist_ok=True)
+    cp = os.path.join(zc, key + ".png")
+    if not os.path.isfile(cp):
+        mv, sz, zz, cm, cf = video.style_split(
+            {**pstyle, "move": eff_move, "z": eff_z, "size": eff_size}, cap_i)
+        ov = video.overlay_png(spec, brand, geo_ov, merged, extra, logo,
+                               move=mv, size=sz, z=zz)
+        comp = Image.open(os.path.join(d, "base.png")).convert("RGBA")
+        comp = Image.alpha_composite(comp, ov)
+        if sample:
+            comp = Image.alpha_composite(
+                comp, video.caption_png(sample["text"], geo_ov, brand, cm[0], cm[1], cf))
+        comp.convert("RGB").save(cp, "PNG")
+    v = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+    def url(name):
+        return "/img?path=" + quote(f"review/layout/{pid}/{name}", safe="") + f"&v={v}"
+
+    cur = override or os.path.relpath(src, root).replace("\\", "/")
+    return {"id": pid, "concept": concept, "format": fmt, "w": geo["w"], "h": geo["h"],
+            "path": piece["path"], "kind": "video", "cap_i": cap_i,
+            "captions": bool(segments),
+            "move": pstyle.get("move") or {}, "pan": {}, "z": pstyle.get("z") or {},
+            "zoom": {}, "size": pstyle.get("size") or {},
+            "base": url("base.png"), "preview": url("zc/" + key + ".png"),
+            "elements": [{**e, "src": url(f"el-{e['i']}.png")} for e in elements],
+            "photos": piece_videos(root), "photo": cur, "photoOverride": override or "",
+            "motion": "/img?path=" + quote("out/" + piece["path"], safe="") + f"&v={v}"}
+
+
 def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None, zoom=None, size=None):
     """Layout-editor assets: a base plate without the movable layers, one transparent
     cutout per movable element at its original position, and the flattened preview with
@@ -383,6 +556,8 @@ def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None, zoom=
                   if p.get("id") == piece_id), None)
     if piece is None:
         raise ValueError(piece_id)
+    if piece.get("kind") == "video":
+        return video_editor(root, camp, brand, piece, parts, move, pan, z, zoom, size)
     cap = {}
     run(camp, brand, only_ids=[piece_id], dry=True,
         on_render=lambda name, img, trace, ctx: cap.update(img=img, trace=trace, ctx=ctx))
@@ -483,6 +658,27 @@ def piece_svg(root, piece_id, move=None, pan=None, z=None, zoom=None, size=None)
                   if p.get("id") == piece_id), None)
     if piece is None:
         raise ValueError(piece_id)
+    if piece.get("kind") == "video":
+        from . import video
+        concept = piece["concept"]
+        pstyle = piece_style(load_style(root, concept), piece_id)
+        spec = render.load_spec(_spec_path(camp, concept))
+        geo = formats.geometry(piece["format"], brand)
+        segments = video.resolve_segments(camp, video.resolve_source(camp, piece.get("axes") or {}))
+        geo_ov = video.overlay_geo(geo, bool(segments))
+        cap_i = video.cap_index(spec, geo_ov)
+        mv, sz, zz, _, _ = video.style_split(
+            {**pstyle, "move": (pstyle.get("move") or {}) if move is None else move,
+             "z": (pstyle.get("z") or {}) if z is None else z,
+             "size": (pstyle.get("size") or {}) if size is None else size}, cap_i)
+        merged, extra = video.copy_extra(camp, brand, piece.get("axes") or {}, concept)
+        logo = Image.open(brand.logo_path).convert("RGBA") if brand.logo_path else None
+        ov = video.overlay_png(spec, brand, geo_ov, merged, extra, logo,
+                               move=mv, size=sz, z=zz)
+        buf = io.BytesIO()
+        ov.save(buf, "PNG")
+        return {"id": piece_id, "w": geo["w"], "h": geo["h"], "kind": "video",
+                "overlay": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()}
     cap = {}
     run(camp, brand, only_ids=[piece_id], dry=True,
         on_render=lambda name, img, trace, ctx: cap.update(img=img, trace=trace, ctx=ctx))
