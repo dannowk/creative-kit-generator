@@ -768,5 +768,69 @@ class SizeTest(unittest.TestCase):
         self.assertNotIn("size", style.get("pieces", {}).get(self.pid, {}))
 
 
+class VectorTest(unittest.TestCase):
+    """SVG export keeps text/shapes as vector with embedded fonts, embeds the photo and
+    base plate as rasters, and honours the editor overrides as group transforms."""
+
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="ck-svg-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        os.makedirs(os.path.join(self.root, "assets"))
+        img = Image.new("RGB", (64, 64), (30, 30, 200))
+        for y in range(12, 52):
+            for x in range(12, 52):
+                img.putpixel((x, y), (200, 30, 30))
+        img.save(os.path.join(self.root, "assets", "a.png"))
+        spec = {"id": "demo", "needs_photo": True, "layers": [
+            {"op": "paper", "color": "paper"},
+            {"op": "photo", "size": ["w", "h*0.6"]},
+            {"op": "grade", "target": "photo", "vignette": 0, "grain": 0},
+            {"op": "paste", "at": [0, 0]},
+            {"op": "text", "ref": "copy.hook", "at": ["w*0.5", "h*0.8"],
+             "size": "scale*0.06", "color": "white", "align": "center"},
+        ]}
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(spec, f)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump({**CAMPAIGN, "assets": {"default": "assets/a.png"},
+                       "copy": {"default": {"hook": "Vector words", "program": "Demo"}}}, f)
+        c = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(c)
+        state = campaign.run(c, self.brand)
+        self.pid = state["pieces"][0]["id"]
+
+    def test_svg_structure_and_vector_text(self):
+        import xml.etree.ElementTree as ET
+        out = campaign.piece_svg(self.root, self.pid)
+        root = ET.fromstring(out["svg"])
+        ns = "{http://www.w3.org/2000/svg}"
+        texts = [t.text for t in root.iter(ns + "text")]
+        self.assertIn("Vector", texts)
+        self.assertIn("words", texts)
+        self.assertIn("@font-face", out["svg"])
+        self.assertEqual(len(list(root.iter(ns + "image"))), 2)  # base plate + photo cutout
+        self.assertEqual(root.get("width"), str(out["w"]))
+
+    def test_svg_overrides_apply_without_persisting(self):
+        out = campaign.piece_svg(self.root, self.pid, move={4: [30, 20]}, size={4: 2.0},
+                                 z={3: 9})
+        self.assertIn("translate(30.00,20.00)", out["svg"])
+        self.assertIn("scale(2.0000)", out["svg"])
+        groups = out["svg"].split("<g ")[1:]
+        self.assertIn("data:image/png", groups[-1])  # photo ranked last by z
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn("size", style.get("pieces", {}).get(self.pid, {}))
+        self.assertNotIn("move", style.get("pieces", {}).get(self.pid, {}))
+
+    def test_svg_photo_pan_zoom_reaches_embedded_cutout(self):
+        import hashlib
+        a = campaign.piece_svg(self.root, self.pid)
+        b = campaign.piece_svg(self.root, self.pid, zoom={3: 2.0}, pan={3: [0, -1]})
+        self.assertNotEqual(hashlib.sha1(a["svg"].encode()).hexdigest(),
+                            hashlib.sha1(b["svg"].encode()).hexdigest())
+
+
 if __name__ == "__main__":
     unittest.main()

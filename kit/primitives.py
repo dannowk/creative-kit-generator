@@ -12,6 +12,58 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFo
 LANCZOS = Image.LANCZOS
 
 
+# ---------------------------------------------------------------- vector recorder
+# When REC is a list, every draw call below is also recorded (piece coordinates, after
+# REC_OFF translation) so the SVG exporter can rebuild text and shapes as true vector.
+REC = None
+REC_OFF = (0, 0)
+
+
+def _rec(kind, **kw):
+    if REC is None:
+        return
+    dx, dy = REC_OFF
+    if "x" in kw:
+        kw["x"], kw["y"] = kw["x"] + dx, kw["y"] + dy
+    if "box" in kw:
+        b = kw["box"]
+        kw["box"] = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy]
+    if "pts" in kw:
+        kw["pts"] = [[p[0] + dx, p[1] + dy] for p in kw["pts"]]
+    REC.append(dict(kind=kind, **kw))
+
+
+def dtext(draw, xy, text, font, fill, anchor="ls"):
+    draw.text(xy, text, font=font, fill=fill, anchor=anchor)
+    _rec("text", x=xy[0], y=xy[1], text=text, font=font, fill=tuple(fill), anchor=anchor)
+
+
+def drect(draw, box, fill=None, radius=0, outline=None, width=1):
+    if radius:
+        draw.rounded_rectangle(box, radius=radius, fill=fill, outline=outline, width=width)
+    else:
+        draw.rectangle(box, fill=fill, outline=outline, width=width)
+    _rec("rect", box=list(box), radius=radius,
+         fill=tuple(fill) if fill else None, outline=tuple(outline) if outline else None,
+         width=width)
+
+
+def dellipse(draw, box, fill=None, outline=None, width=1):
+    draw.ellipse(box, fill=fill, outline=outline, width=width)
+    _rec("ellipse", box=list(box), fill=tuple(fill) if fill else None,
+         outline=tuple(outline) if outline else None, width=width)
+
+
+def dpolygon(draw, pts, fill):
+    draw.polygon(pts, fill=fill)
+    _rec("polygon", pts=[list(p) for p in pts], fill=tuple(fill))
+
+
+def dline(draw, pts, fill, width=1, joint=None):
+    draw.line(pts, fill=fill, width=width, joint=joint)
+    _rec("line", pts=[list(p) for p in pts], fill=tuple(fill), width=width)
+
+
 # ---------------------------------------------------------------- photo geometry
 def resize_and_crop(img, size, pan=(0, 0), zoom=1.0):
     tw, th = size
@@ -299,15 +351,15 @@ def draw_copy(canvas, x, y_bottom, width, max_h, text, start, color, font_style,
         for wd in line:
             if wd[1]:
                 label = wd[0].upper() if acc_upper else wd[0]
-                draw.text((cx, y), label, font=acc, fill=tuple(accent), anchor="ls")
+                dtext(draw, (cx, y), label, font=acc, fill=tuple(accent), anchor="ls")
                 if underline:
                     aw = acc.getlength(label)
                     t = size * 0.075
                     yy = y + size * 0.14
-                    draw.polygon([(cx - size * 0.04, yy + t), (cx + aw * 0.98, yy - t * 0.5),
-                                  (cx + aw, yy + t * 0.6), (cx, yy + t * 1.9)], fill=tuple(accent))
+                    dpolygon(draw, [(cx - size * 0.04, yy + t), (cx + aw * 0.98, yy - t * 0.5),
+                                    (cx + aw, yy + t * 0.6), (cx, yy + t * 1.9)], fill=tuple(accent))
             else:
-                draw.text((cx, y), wd[0], font=base, fill=tuple(color), anchor="ls")
+                dtext(draw, (cx, y), wd[0], font=base, fill=tuple(color), anchor="ls")
             cx += wl(wd) + space
         y += lead
     return y_bottom - lead * (len(lines) - 1) - size * 0.75
@@ -338,7 +390,7 @@ def tracked(draw, xy, text, font, fill, track, anchor="l"):
     x, y = xy
     x -= {"l": 0, "m": total / 2, "r": total}[anchor]
     for c in text:
-        draw.text((x, y), c, font=font, fill=tuple(fill), anchor="ls")
+        dtext(draw, (x, y), c, font=font, fill=tuple(fill), anchor="ls")
         x += font.getlength(c) + track
 
 
@@ -356,7 +408,7 @@ def kicker(canvas, x, y, text, size, info_spec, color=(255, 255, 255),
         r = size * 0.32
         cx = x if anchor == "l" else x - (
             sum(font.getlength(c) for c in text.upper()) + size * 0.18 * (len(text) - 1)) / 2 - r * 2.4
-        draw.ellipse([cx, y - size * 0.5 - r, cx + 2 * r, y - size * 0.5 + r], fill=tuple(accent))
+        dellipse(draw, [cx, y - size * 0.5 - r, cx + 2 * r, y - size * 0.5 + r], fill=tuple(accent))
         off = 2 * r + size * 0.5 if anchor == "l" else 0
     tracked(draw, (x + off, y), text.upper(), font, color, size * 0.18, anchor)
 
@@ -368,10 +420,10 @@ def cta_text(canvas, x, y, size, label, info_spec, color=(255, 255, 255),
     label = f"{label}  {arrow}" if arrow else label
     if align == "m":
         x -= font.getlength(label) / 2
-    draw.text((x, y), label, font=font, fill=tuple(color), anchor="ls")
+    dtext(draw, (x, y), label, font=font, fill=tuple(color), anchor="ls")
     if underline:
         lw = font.getlength(label)
-        draw.rectangle([x, y + size * 0.3, x + lw, y + size * 0.3 + max(2, size * 0.09)], fill=tuple(accent))
+        drect(draw, [x, y + size * 0.3, x + lw, y + size * 0.3 + max(2, size * 0.09)], fill=tuple(accent))
 
 
 # ---------------------------------------------------------------- contact sheets
@@ -448,13 +500,13 @@ def wave_band(w, h, height, amplitude, color, opacity=1.0, edge="bottom", phase=
 
 def chip_icon(d, cx, cy, r, color, glyph="check"):
     """A filled circle icon with a white mark (check / dot / ring)."""
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=tuple(color) + (255,))
+    dellipse(d, [cx - r, cy - r, cx + r, cy + r], fill=tuple(color) + (255,))
     if glyph == "dot":
-        d.ellipse([cx - r * 0.32, cy - r * 0.32, cx + r * 0.32, cy + r * 0.32], fill=(255, 255, 255, 255))
+        dellipse(d, [cx - r * 0.32, cy - r * 0.32, cx + r * 0.32, cy + r * 0.32], fill=(255, 255, 255, 255))
     elif glyph == "ring":
-        d.ellipse([cx - r * 0.5, cy - r * 0.5, cx + r * 0.5, cy + r * 0.5],
-                  outline=(255, 255, 255, 255), width=max(1, round(r * 0.18)))
+        dellipse(d, [cx - r * 0.5, cy - r * 0.5, cx + r * 0.5, cy + r * 0.5],
+                 outline=(255, 255, 255, 255), width=max(1, round(r * 0.18)))
     else:  # check
         w = max(1, round(r * 0.22))
-        d.line([(cx - r * 0.42, cy), (cx - r * 0.1, cy + r * 0.34), (cx + r * 0.46, cy - r * 0.36)],
-               fill=(255, 255, 255, 255), width=w, joint="curve")
+        dline(d, [(cx - r * 0.42, cy), (cx - r * 0.1, cy + r * 0.34), (cx + r * 0.46, cy - r * 0.36)],
+              fill=(255, 255, 255, 255), width=w, joint="curve")

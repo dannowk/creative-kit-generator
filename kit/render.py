@@ -233,6 +233,8 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             # measure-only pass: later layers position off feedback vars (text_bottom,
             # pill_x/pill_w), so skipped text/pill still run — on a scratch canvas.
             saved_canvas, saved_trace = canvas, trace
+            saved_rec = P.REC
+            P.REC = None
             canvas, trace = canvas.copy(), {"elements": []}
         elif transparent and op in BG_OPS:
             continue
@@ -377,8 +379,9 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             radius = round(evaluate(layer.get("radius", "round(scale*0.02)"), v))
             panel = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
             pd = ImageDraw.Draw(panel)
-            pd.rounded_rectangle([0, 0, cw - 1, ch - 1], radius=radius,
-                                 fill=brand.color(layer.get("color", "white")) + (255,))
+            P.REC_OFF = (round(at[0]), round(at[1]))
+            P.drect(pd, [0, 0, cw - 1, ch - 1], radius=radius,
+                    fill=brand.color(layer.get("color", "white")) + (255,))
             items = layer.get("items") or []
             labels = [_ref(it.get("label") if isinstance(it, dict) else it, ctx) for it in items]
             glyphs = [(it.get("icon", "check") if isinstance(it, dict) else "check") for it in items]
@@ -395,14 +398,15 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
                 for i, lab in enumerate(labels):
                     cy = pad + cell_h * (i + 0.5)
                     P.chip_icon(pd, pad + r, cy, r, ic, glyphs[i])
-                    pd.text((pad + 2 * r + fs * 0.5, cy), lab, font=font, fill=tc, anchor="lm")
+                    P.dtext(pd, (pad + 2 * r + fs * 0.5, cy), lab, font=font, fill=tc, anchor="lm")
             else:
                 cell_w = (cw - 2 * pad) / n
                 for i, lab in enumerate(labels):
                     cx = pad + cell_w * i
                     cy = ch / 2
                     P.chip_icon(pd, cx + r, cy, r, ic, glyphs[i])
-                    pd.text((cx + 2 * r + fs * 0.4, cy), lab, font=font, fill=tc, anchor="lm")
+                    P.dtext(pd, (cx + 2 * r + fs * 0.4, cy), lab, font=font, fill=tc, anchor="lm")
+            P.REC_OFF = (0, 0)
             canvas.alpha_composite(panel, (round(at[0]), round(at[1])))
             trace["elements"].append({"i": li, "op": "card", "label": "Card",
                                       "box": (at[0], at[1], at[0] + cw, at[1] + ch)})
@@ -414,6 +418,8 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             d = round(evaluate(layer.get("size", "round(scale*0.16)"), v))
             ov = _aa_shape((d, d), brand.color(layer.get("color", "accent")), "ellipse")
             od = ImageDraw.Draw(ov)
+            P.REC_OFF = (round(at[0]), round(at[1]))
+            P._rec("ellipse", box=[0, 0, d, d], fill=brand.color(layer.get("color", "accent")))
             text = _ref(layer.get("ref"), ctx) or layer.get("text", "")
             sep = layer.get("separator", "\n")
             lines = [l.strip() for l in str(text).split(sep) if l.strip()] or [""]
@@ -429,8 +435,9 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             lead = fs * 1.1
             y = (d - lead * len(lines)) / 2 + fs * 0.82
             for l in lines:
-                od.text((d / 2, y), l, font=f, fill=tc, anchor="ms")
+                P.dtext(od, (d / 2, y), l, font=f, fill=tc, anchor="ms")
                 y += lead
+            P.REC_OFF = (0, 0)
             canvas.alpha_composite(ov, (round(at[0]), round(at[1])))
             trace["elements"].append({"i": li, "op": "badge", "label": str(text)[:48] or "Badge",
                                       "box": (at[0], at[1], at[0] + d, at[1] + d)})
@@ -449,8 +456,12 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             ph = round(fs + 2 * pad_y)
             ov = _aa_shape((pw, ph), brand.color(layer.get("color", "accent")), "pill")
             od = ImageDraw.Draw(ov)
-            od.text((pw / 2, ph / 2), label, font=font,
+            P.REC_OFF = (round(at[0]), round(at[1]))
+            P._rec("rect", box=[0, 0, pw, ph], radius=ph / 2,
+                   fill=brand.color(layer.get("color", "accent")))
+            P.dtext(od, (pw / 2, ph / 2), label, font=font,
                     fill=brand.color(layer.get("text_color", "white")), anchor="mm")
+            P.REC_OFF = (0, 0)
             canvas.alpha_composite(ov, (round(at[0]), round(at[1])))
             v["pill_x"], v["pill_w"] = at[0], pw
             trace["elements"].append({"i": li, "op": "pill", "label": str(label)[:48] or "Pill",
@@ -469,6 +480,10 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             mask = mask.resize((mw, mh), Image.LANCZOS)
             ov = Image.new("RGBA", (mw, mh), tuple(brand.color(layer.get("color", "accent"))) + (0,))
             ov.putalpha(mask)
+            P.REC_OFF = (round(at[0]), round(at[1]))
+            P._rec("rect", box=[0, 0, mw, mh], radius=r,
+                   fill=brand.color(layer.get("color", "accent")))
+            P.REC_OFF = (0, 0)
             canvas.alpha_composite(ov, (round(at[0]), round(at[1])))
             trace["elements"].append({"i": li, "op": "marker", "label": "Marker", "box": (at[0], at[1], at[0] + mw, at[1] + mh)})
 
@@ -507,11 +522,14 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             if layer.get("valign") == "top":
                 # `at` y is the TOP of the block: measure on a scratch copy, then anchor the real draw
                 box_top = at[1]
+                rec_save = P.REC
+                P.REC = None
                 t0 = P.draw_copy(canvas.copy(), at[0], box_top + max_h, width, max_h, text, size,
                                  text_color, style, align=layer.get("align", "left"),
                                  accent=brand.color(layer.get("accent", "accent")),
                                  min_size=layer.get("min_size", 14), max_lines=int(evaluate(layer.get("max_lines", 4), v)),
                                  metrics={})
+                P.REC = rec_save
                 at = (at[0], box_top + (box_top + max_h - t0))
             v["text_bottom"] = at[1]
             region = (max(0, round(at[0])), max(0, round(at[1] - max_h)),
@@ -583,6 +601,7 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
 
         if discard:
             canvas, trace = saved_canvas, saved_trace
+            P.REC = saved_rec
 
     if solo and solo_f != 1:
         els = trace.get("elements") or []

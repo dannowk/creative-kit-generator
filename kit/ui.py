@@ -755,6 +755,7 @@ def review_page():
 </div>
 <div class="lyactions single">
 <a class="btn" id="lyexport" download>{i18n.t('rv.js.ed.export')}</a>
+<button class="btn" id="lysvg" onclick="lyDownloadSvg()">{i18n.t('rv.js.ed.svg')}</button>
 </div>
 <p class="meta" id="lymsg"></p>
 </div>
@@ -1482,6 +1483,19 @@ async function lyRenderPiece(){
   lyPhotoPending=false;
   lyInit(j); document.getElementById("lymsg").textContent=T["ed.rendered"];
   notify(T["ed.rendered"]); load(); return true;
+}
+async function lyDownloadSvg(){
+  if(!lyId) return;
+  const b=document.getElementById("lysvg"); b.disabled=true;
+  document.getElementById("lymsg").textContent=T["ed.svgwait"];
+  const {ok,j}=await pj("/piece-svg",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ,size:lySize})});
+  b.disabled=false;
+  if(!ok){document.getElementById("lymsg").textContent=j.error||T["ed.failed"];return;}
+  const blob=new Blob([j.svg],{type:"image/svg+xml"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=lyId+".svg";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  document.getElementById("lymsg").textContent=T["ed.svgdone"];
 }
 function closeLayout(){
   if(document.getElementById("layout").open&&(lyDirty()||lyPhotoPending)){
@@ -2416,10 +2430,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "concept": concept, "count": count,
                              "queued": len(batch)})
         elif self.path in ("/piece-layout", "/piece-move", "/piece-render",
-                           "/piece-preview", "/piece-photo"):
+                           "/piece-preview", "/piece-photo", "/piece-svg"):
             pid = payload.get("id", "")
             move = pan = z = zoom = size = None
-            if self.path in ("/piece-move", "/piece-render", "/piece-preview"):
+            if self.path in ("/piece-move", "/piece-render", "/piece-preview", "/piece-svg"):
                 raw = payload.get("move") or {}
                 if not isinstance(raw, dict):
                     return self._send(400, {"error": "bad move"})
@@ -2464,6 +2478,9 @@ class Handler(BaseHTTPRequestHandler):
                         out = campaign.piece_editor(self.root, pid, parts="preview",
                                                     move=move, pan=pan, z=z, zoom=zoom,
                                                     size=size)
+                    elif self.path == "/piece-svg":
+                        out = campaign.piece_svg(self.root, pid, move=move, pan=pan, z=z,
+                                                 zoom=zoom, size=size)
                     else:
                         out = campaign.piece_editor(self.root, pid)
             except ValueError:

@@ -472,6 +472,36 @@ def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None, zoom=
             "photoOverride": pstyle.get("photo") or ""}
 
 
+def piece_svg(root, piece_id, move=None, pan=None, z=None, zoom=None, size=None):
+    """Vector download of one piece in the given editor state (saved overrides when an
+    argument is None). Text and shapes are true vector; photo/logo and the base plate
+    are embedded rasters; brand fonts travel inside the file."""
+    from . import vector
+    camp = load_campaign(root)
+    brand = brand_for(camp)
+    piece = next((p for p in _read_state(root).get("pieces") or []
+                  if p.get("id") == piece_id), None)
+    if piece is None:
+        raise ValueError(piece_id)
+    cap = {}
+    run(camp, brand, only_ids=[piece_id], dry=True,
+        on_render=lambda name, img, trace, ctx: cap.update(img=img, trace=trace, ctx=ctx))
+    if not cap:
+        raise ValueError(piece_id)
+    ctx = cap["ctx"]
+    pstyle = piece_style(load_style(root, piece["concept"]), piece_id)
+    saved_size = pstyle.get("size") or {}
+    svg = vector.build(ctx["spec"], ctx["brand"], ctx["geo"], photo=ctx["photo"], fx=ctx["fx"],
+                       logo=ctx["logo"], copy=ctx["copy"], extra=ctx["extra"],
+                       move=(pstyle.get("move") or {}) if move is None else move,
+                       pan=(pstyle.get("pan") or {}) if pan is None else pan,
+                       z=(pstyle.get("z") or {}) if z is None else z,
+                       zoom=(pstyle.get("zoom") or {}) if zoom is None else zoom,
+                       size=saved_size if size is None else size,
+                       saved_size=saved_size)
+    return {"id": piece_id, "w": ctx["geo"]["w"], "h": ctx["geo"]["h"], "svg": svg}
+
+
 def _photo_view(ctx, layers, unit, f=1.0):
     """Crop geometry of the active photo of a unit, in frame pixels: the scaled source
     size (full), the unpanned crop origin (org) and the pan slack per axis (slack).
