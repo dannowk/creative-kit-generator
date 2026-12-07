@@ -122,6 +122,13 @@ code{background:var(--pend-bg);border:1px solid var(--pend-line);border-radius:6
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-size:13px;color:var(--mut)}
 .stat b{font-size:15px;color:var(--ink)}
 .rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.bulkbar{position:sticky;top:8px;z-index:6;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:10px 14px;margin:10px 0;border:1px solid var(--line);border-radius:12px;
+  background:var(--surface);box-shadow:0 2px 10px rgba(16,24,32,.08)}
+.bulkcheck{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer;user-select:none}
+.bulkcheck input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.bulkbar .btn.ok{font-weight:600}
+.bulkbar .btn:disabled{opacity:.45;cursor:not-allowed}
 .rcard img{width:100%;display:block;cursor:zoom-in;background:#eceff2;aspect-ratio:1/1;object-fit:contain}
 .rcard video{width:100%;display:block;background:#eceff2;aspect-ratio:1/1;object-fit:contain}
 .rcard .name{font-size:13px;color:var(--mut)}
@@ -652,10 +659,7 @@ def review_page():
 <button class="btn" id="stylebtn" onclick="toggleStyle()">{i18n.t('rv.adjust')}</button></div>
 <div id="stylepanel" class="stylepanel" hidden>
 <div class="row" style="align-items:center"><label class="stylelabel" for="styleconcept">{i18n.t('rv.js.style.concept')}</label>
-<select id="styleconcept" onchange="openStyle(this.value)"></select><span class="sp"></span>
-<button class="btn" id="selallbtn" onclick="selAll()"></button>
-<button class="btn" onclick="selClear()">{i18n.t('rv.js.style.selclear')}</button>
-<span class="meta" id="selcount"></span></div>
+<select id="styleconcept" onchange="openStyle(this.value)"></select></div>
 <p class="desc" id="styledesc"></p>
 <div><div class="stylelabel">{i18n.t('rv.js.style.colors')}</div><div class="stylegrid" id="stylecolors"></div></div>
 <div><div class="stylelabel">{i18n.t('rv.js.style.fonts')}</div><div class="stylegrid" id="stylefonts"></div></div>
@@ -668,6 +672,13 @@ def review_page():
 <div class="stylerefs" id="stylerefs"></div>
 <div class="row"><button class="btn primary" id="styleapply" onclick="applyStyle()">{i18n.t('rv.applystyle')}</button>
 <span class="meta" id="stylemsg"></span></div>
+</div>
+<div class="bulkbar" id="bulkbar">
+<label class="bulkcheck"><input type="checkbox" id="bulkall" onchange="selAllVisible(this.checked)"> {i18n.t('rv.js.bulk.selectall')}</label>
+<button class="btn" onclick="selClear()">{i18n.t('rv.js.style.selclear')}</button>
+<span class="meta" id="bulkselcount"></span><span class="sp"></span>
+<button class="btn ok" id="bulkapprovesel" onclick="bulkApproveSelected()"></button>
+<button class="btn ok" id="bulkapproveall" onclick="bulkApproveAll()"></button>
 </div>
 <div class="rgrid" id="grid"></div></div>
 <div class="panel"><h2><span class="n">7</span>{i18n.t('rv.p7.title')}</h2>
@@ -909,17 +920,35 @@ async function openStyle(concept){
   updateSelUI();
   document.getElementById("stylepanel").hidden=false;}
 function selInConcept(){return state?state.pieces.filter(p=>p.concept===styleConcept&&sel.has(p.id)):[];}
+function visibleItems(){return state?state.pieces.filter(p=>(filter==="all"||(filter==="working"?p.status!=="approved":p.status===filter))&&(cfilter==="all"||p.concept===cfilter)):[];}
 function updateSelUI(){
-  const tot=state?state.pieces.filter(p=>p.concept===styleConcept).length:0;
-  document.getElementById("selallbtn").textContent=fill(T["style.selall"],{n:tot});
-  const n=selInConcept().length;
-  document.getElementById("selcount").textContent=n?fill(T["style.selcount"],{n}):"";
-  document.getElementById("styleapply").textContent=n?fill(T["style.applysel"],{n}):T.applystyle;}
+  const vis=visibleItems(),n=sel.size;
+  const ba=document.getElementById("bulkall");
+  if(ba){const allOn=vis.length>0&&vis.every(p=>sel.has(p.id));ba.checked=allOn;ba.indeterminate=!allOn&&vis.some(p=>sel.has(p.id));}
+  document.getElementById("bulkselcount").textContent=n?fill(T["bulk.selcount"],{n}):"";
+  const as=document.getElementById("bulkapprovesel");as.textContent=fill(T["bulk.approvesel"],{n});as.disabled=n===0;
+  const aa=document.getElementById("bulkapproveall");aa.textContent=fill(T["bulk.approveall"],{n:vis.length});aa.disabled=vis.length===0;
+  const sc=selInConcept().length;
+  document.getElementById("styleapply").textContent=sc?fill(T["style.applysel"],{n:sc}):T.applystyle;}
 function toggleSel(id,on){if(on)sel.add(id);else sel.delete(id);updateSelUI();}
-function selAll(){if(!state)return;
-  state.pieces.filter(p=>p.concept===styleConcept).forEach(p=>sel.add(p.id));
+function selAllVisible(on){if(!state)return;const vis=visibleItems();
+  if(on)vis.forEach(p=>sel.add(p.id));else vis.forEach(p=>sel.delete(p.id));
   draw();updateSelUI();}
 function selClear(){sel.clear();draw();updateSelUI();}
+async function bulkApproveSelected(){
+  const ids=[...sel];
+  if(!ids.length){await tell(T["bulk.none"]);return;}
+  if(!await confirmBox(fill(T["bulk.confirmsel"],{n:ids.length})))return;
+  const {ok,j}=await pj("/decision-many",{method:"POST",body:JSON.stringify({ids,status:"approved"})});
+  if(!ok){await tell(T.failed);return;}
+  sel.clear();await load();notify(fill(T["bulk.approved"],{n:j.count}));}
+async function bulkApproveAll(){
+  const ids=visibleItems().map(p=>p.id);
+  if(!ids.length){await tell(T["bulk.none"]);return;}
+  if(!await confirmBox(fill(T["bulk.confirmall"],{n:ids.length})))return;
+  const {ok,j}=await pj("/decision-many",{method:"POST",body:JSON.stringify({ids,status:"approved"})});
+  if(!ok){await tell(T.failed);return;}
+  sel.clear();await load();notify(fill(T["bulk.approved"],{n:j.count}));}
 async function applyStyle(){
   if(!styleConcept){await tell(T["style.noconcept"]);return;}
   const palette={};document.querySelectorAll("#stylecolors input[type=color]").forEach(i=>palette[i.dataset.role]=i.value);
@@ -2409,6 +2438,37 @@ class Handler(BaseHTTPRequestHandler):
                     json.dump(state, f, indent=2, ensure_ascii=False)
                 batch = campaign.sync_requests(self.root, state)
             self._send(200, {"ok": True, "queued": len(batch)})
+        elif self.path == "/decision-many":
+            ids = payload.get("ids") or []
+            status = payload.get("status", "approved")
+            if not isinstance(ids, list) or any(not isinstance(i, str) for i in ids):
+                return self._send(400, {"error": i18n.t("rv.err.ids", ids=", ".join(map(str, ids)))})
+            if status not in ("approved", "rejected"):
+                return self._send(400, {"error": "bulk status must be approved or rejected"})
+            idset = set(ids)
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            count = 0
+            with _STATE_LOCK:
+                with open(state_path, encoding="utf-8") as f:
+                    state = json.load(f)
+                for p in state["pieces"]:
+                    if p["id"] in idset:
+                        p["status"] = status
+                        p.pop("note", None)
+                        if status == "rejected":
+                            p["decided_at"] = now
+                            p["queued"] = True
+                            p.pop("delivered", None)
+                            p.pop("delivery_path", None)
+                        else:
+                            p.pop("decided_at", None)
+                            p.pop("queued", None)
+                        count += 1
+                with open(state_path, "w", encoding="utf-8") as f:
+                    json.dump(state, f, indent=2, ensure_ascii=False)
+                campaign.sync_requests(self.root, state)
+            self._send(200, {"ok": True, "count": count})
         elif self.path == "/concept-style":
             concept = payload.get("concept", "")
             if not campaign.safe_concept(concept) or concept not in self._known_concepts():

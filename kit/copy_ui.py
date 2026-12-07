@@ -370,6 +370,14 @@ _REV_T = {
     "adj.refgone": "That reference is no longer attached.",
     "adj.failed": "The request failed — try again.",
     "svgfail": "Could not read this SVG. Use a self-contained SVG (images and fonts embedded) or export it as PNG.",
+    "bulk.selectall": "Select all in view",
+    "bulk.selcount": "{n} selected",
+    "bulk.approvesel": "✓ Approve selected ({n})",
+    "bulk.approveall": "✓ Approve all in view ({n})",
+    "bulk.none": "Nothing to approve — select rows or switch to a view with rows.",
+    "bulk.confirmsel": "Approve {n} selected row(s)? They are marked approved.",
+    "bulk.confirmall": "Approve all {n} row(s) in this view? They are marked approved.",
+    "bulk.approved": "{n} row(s) approved.",
 }
 
 
@@ -401,10 +409,7 @@ def review_page():
 <button class="btn" id="adjbtn" onclick="toggleAdjust()">{t['adjust']}</button></div>
 <div id="adjpanel" class="stylepanel" hidden>
 <div class="row" style="align-items:center"><label class="stylelabel" for="adjconcept">{t['adj.concept']}</label>
-<select id="adjconcept" onchange="openAdjust(this.value)"></select><span class="sp"></span>
-<button class="btn" id="adjselall" onclick="adjSelAll()"></button>
-<button class="btn" onclick="adjSelClear()">{t['adj.selclear']}</button>
-<span class="meta" id="adjselcount"></span></div>
+<select id="adjconcept" onchange="openAdjust(this.value)"></select></div>
 <p class="desc" id="adjdesc"></p>
 <div><label class="stylelabel" for="adjnote">{t['adj.note']}</label>
 <textarea id="adjnote" class="stylenote" rows="2"></textarea></div>
@@ -417,6 +422,13 @@ def review_page():
 </div>
 <div class="row" id="prow" style="align-items:center;display:none"><span class="meta">{t['program']}</span><div class="filters" id="prfilters"></div></div>
 <div class="callout" id="strat" style="display:none"></div>
+<div class="bulkbar" id="bulkbar">
+<label class="bulkcheck"><input type="checkbox" id="bulkall" onchange="copySelAllVisible(this.checked)"> {t['bulk.selectall']}</label>
+<button class="btn" onclick="adjSelClear()">{t['adj.selclear']}</button>
+<span class="meta" id="bulkselcount"></span><span class="sp"></span>
+<button class="btn ok" id="bulkapprovesel" onclick="bulkApproveSelected()"></button>
+<button class="btn ok" id="bulkapproveall" onclick="bulkApproveAll()"></button>
+</div>
 <div class="tablewrap"><table class="copy">
 <thead><tr><th class="tickcol"></th><th>{t['th.status']}</th><th>{t['th.concept']}</th><th>{t['th.program']}</th>
 <th>{t['th.platform']}</th><th>{t['th.type']}</th><th>{t['th.text']}</th><th>{t['th.acts']}</th></tr></thead>
@@ -514,12 +526,12 @@ function applyState(s){
   }else{prow.style.display="none";prf="all";}
   draw();
 }
-function setFilter(f){filter=f;draw();}
-function setDest(d){dest=d;draw();}
-function setPf(p){pf=p;draw();}
-function setConcept(k){cf=k;draw();
+function setFilter(f){filter=f;applyState(state);}
+function setDest(d){dest=d;applyState(state);}
+function setPf(p){pf=p;applyState(state);}
+function setConcept(k){cf=k;applyState(state);
   if(adjOpen&&k!=="all") openAdjust(k);}
-function setProgram(p){prf=p;draw();}
+function setProgram(p){prf=p;applyState(state);}
 function draw(){
   adjUpdateUI();
   const items=state.rows.filter(r=>
@@ -644,17 +656,40 @@ async function openAdjust(concept){
   adjUpdateUI();
   document.getElementById("adjpanel").hidden=false;}
 function adjInConcept(){return state?state.rows.filter(r=>r.concept===adjConcept&&sel.has(r.id)):[];}
+function visibleRows(){return state?state.rows.filter(r=>
+  (filter==="working"?r.status!=="approved":r.status===filter)&&
+  (dest==="all"||r.destination===dest)&&
+  (pf==="all"||r.destination!=="ppc"||(r.platform||"both")==="both"||(r.platform||"both")===pf)&&
+  (cf==="all"||r.concept===cf)&&
+  (prf==="all"||(r.program||"")===prf)):[];}
 function adjUpdateUI(){
-  const tot=state?state.rows.filter(r=>r.concept===adjConcept).length:0;
-  document.getElementById("adjselall").textContent=fill(T["adj.selall"],{n:tot});
-  const n=adjInConcept().length;
-  document.getElementById("adjselcount").textContent=n?fill(T["adj.selcount"],{n}):"";
-  document.getElementById("adjapply").textContent=n?fill(T["adj.applysel"],{n}):T["adj.apply"];}
+  const vis=visibleRows(),n=sel.size;
+  const ba=document.getElementById("bulkall");
+  if(ba){const allOn=vis.length>0&&vis.every(r=>sel.has(r.id));ba.checked=allOn;ba.indeterminate=!allOn&&vis.some(r=>sel.has(r.id));}
+  document.getElementById("bulkselcount").textContent=n?fill(T["bulk.selcount"],{n}):"";
+  const as=document.getElementById("bulkapprovesel");as.textContent=fill(T["bulk.approvesel"],{n});as.disabled=n===0;
+  const aa=document.getElementById("bulkapproveall");aa.textContent=fill(T["bulk.approveall"],{n:vis.length});aa.disabled=vis.length===0;
+  const sc=adjInConcept().length;
+  document.getElementById("adjapply").textContent=sc?fill(T["adj.applysel"],{n:sc}):T["adj.apply"];}
 function adjToggle(id,on){if(on)sel.add(id);else sel.delete(id);adjUpdateUI();}
-function adjSelAll(){if(!state)return;
-  state.rows.filter(r=>r.concept===adjConcept).forEach(r=>sel.add(r.id));
+function copySelAllVisible(on){if(!state)return;const vis=visibleRows();
+  if(on)vis.forEach(r=>sel.add(r.id));else vis.forEach(r=>sel.delete(r.id));
   draw();adjUpdateUI();}
 function adjSelClear(){sel.clear();draw();adjUpdateUI();}
+async function bulkApproveSelected(){
+  const ids=[...sel];
+  if(!ids.length){await tell(T["bulk.none"]);return;}
+  if(!await confirmBox(fill(T["bulk.confirmsel"],{n:ids.length})))return;
+  const {ok,j}=await pj("/decide-many",{method:"POST",body:JSON.stringify({ids,status:"approved"})});
+  if(!ok){await tell(j.error||T["adj.failed"]);return;}
+  sel.clear();await load();notify(fill(T["bulk.approved"],{n:j.count}));}
+async function bulkApproveAll(){
+  const ids=visibleRows().map(r=>r.id);
+  if(!ids.length){await tell(T["bulk.none"]);return;}
+  if(!await confirmBox(fill(T["bulk.confirmall"],{n:ids.length})))return;
+  const {ok,j}=await pj("/decide-many",{method:"POST",body:JSON.stringify({ids,status:"approved"})});
+  if(!ok){await tell(j.error||T["adj.failed"]);return;}
+  sel.clear();await load();notify(fill(T["bulk.approved"],{n:j.count}));}
 function adjDrawRefs(refs){document.getElementById("adjrefs").innerHTML=(refs||[]).map(n=>
   `<span class="chip">${esc(n)}<button title="${esc(T["adj.refdel"])}" `+
   `onclick="adjDelRef('${esc(n)}')">×</button></span>`).join("");}
@@ -854,6 +889,18 @@ class CopyHandler(ui.Handler):
             if not found:
                 return self._send(404, {"error": "unknown id"})
             return self._send(200, {"ok": True})
+        if url.path == "/decide-many":
+            ids = payload.get("ids") or []
+            if not isinstance(ids, list) or any(not isinstance(i, str) for i in ids):
+                return self._send(400, {"error": "ids must be a list of row ids"})
+            status = payload.get("status", "approved")
+            if status not in ("approved", "rejected"):
+                return self._send(400, {"error": "bulk status must be approved or rejected"})
+            try:
+                count = copy.decide_many(self.root, ids, status, who="user")
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            return self._send(200, {"ok": True, "count": count})
         if url.path == "/deliver":
             return self._send(200, copy.deliver(self.root))
         if url.path == "/open-folder":

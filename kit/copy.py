@@ -154,6 +154,34 @@ def decide(root, row_id, status, note="", who="", text=None):
     return found
 
 
+def decide_many(root, ids, status="approved", who=""):
+    """Approve (or reject) many rows in one write. Returns how many matched.
+
+    Bulk redo is not offered — each rewrite needs its own note. Approve/reject clear the
+    note and stamp every touched row, exactly like the single-row decide.
+    """
+    if status not in STATUSES:
+        raise ValueError(f"invalid status: {status}")
+    if status == "redo":
+        raise ValueError("bulk redo is not supported — each row needs its own note")
+    idset = set(ids)
+    count = 0
+    with _LOCK:
+        data = load(root)
+        for r in data.get("rows") or []:
+            if r.get("id") in idset:
+                r["status"] = status
+                r.pop("note", None)
+                r["updated_at"] = now_iso()
+                if who:
+                    r["updated_by"] = who
+                count += 1
+        if count:
+            save(root, data)
+            sync_requests(root, data)
+    return count
+
+
 def review_payload(root):
     """{rows, counts} for the review table, or None without copy.json."""
     if not os.path.isfile(_path(root)):
