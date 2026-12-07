@@ -105,7 +105,7 @@ def _ref(value, ctx):
 
 
 def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=None, trace=None,
-           transparent=False, move=None, only=None, skip=None, pan=None, z=None):
+           transparent=False, move=None, only=None, skip=None, pan=None, z=None, zoom=None):
     """Render one piece. `photo` is the already-opened image; `fx` the subject center (0..1).
 
     If `trace` is a dict, it receives the face box and the rectangles of each element —
@@ -122,16 +122,18 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
 
     `pan` maps a photo layer index (or the editor's exposed unit index) to an (fx, fy)
     fraction (-1..1) shifting the crop window inside the frame — moving the image, not
-    the frame. `z` maps a movable layer index to a
+    the frame. `zoom` maps the same indices to a photo zoom factor (>=1) tightening the
+    crop around its center. `z` maps a movable layer index to a
     stacking rank: elements composite in rank order over the base plate (front/back control).
     """
     copy = copy or {}
     move = move or {}
     pan = pan or {}
+    zoom = zoom or {}
     trace = trace if trace is not None else {}
     if z:
         return _render_z(spec, brand, geo, photo, fx, logo, copy, extra, trace,
-                         transparent, move, pan, z)
+                         transparent, move, pan, z, zoom)
     trace = trace if trace is not None else {}
     trace.setdefault("elements", [])
     ctx = {"copy": copy, **(extra or {})}
@@ -186,16 +188,18 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
     v["ybias45"] = float(ctx.get("ybias45", 0) or 0)
     v["ybias"] = float(ctx.get("ybias", 0) or 0)  # per-piece crop nudge (subject.json "<asset>@ybias")
     layers, spec_vars = _layers(spec, geo)
-    if pan:
-        # The editor keys photo pan by the exposed unit index (the paste layer when the
-        # photo has no `at`); the crop happens at the photo layer — bridge the two.
-        bridged = dict(pan)
+    if pan or zoom:
+        # The editor keys photo pan/zoom by the exposed unit index (the paste layer when
+        # the photo has no `at`); the crop happens at the photo layer — bridge the two.
+        bridged_pan, bridged_zoom = dict(pan), dict(zoom)
         for key, unit in movable_units(layers).items():
-            if key in pan:
-                for li in sorted(unit):
-                    if layers[li].get("op") == "photo":
-                        bridged.setdefault(li, pan[key])
-        pan = bridged
+            for li in sorted(unit):
+                if layers[li].get("op") == "photo":
+                    if key in pan:
+                        bridged_pan.setdefault(li, pan[key])
+                    if key in zoom:
+                        bridged_zoom.setdefault(li, zoom[key])
+        pan, zoom = bridged_pan, bridged_zoom
     for name, expr in spec_vars.items():
         v[name] = evaluate(expr, v)
 
@@ -252,17 +256,18 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
             pw, ph = (round(evaluate(size[0], v)), round(evaluate(size[1], v)))
             fit = layer.get("fit", "cover")
             pn = tuple(pan.get(li, (0, 0)))
+            pz = max(1.0, float(zoom.get(li, 1)))
             if fit == "closeup":
                 surface = P.closeup(photo, pw, ph, fx, layer.get("zoom", 0.74),
                                     face_at=layer.get("face_at", 0.38),
                                     fx_at=layer.get("fx_at", 0.5),
-                                    face_y=layer.get("face_y", 0.27), pan=pn)
+                                    face_y=layer.get("face_y", 0.27), pan=pn, pz=pz)
             elif fit == "subject":
                 surface = P.crop(photo, pw, ph, fx, subject_at=layer.get("subject_at", 0.5),
                                  y_bias=evaluate(layer.get("y_bias", 0.15), v),
-                                 zoom=evaluate(layer.get("zoom_s", 1), v), pan=pn)
+                                 zoom=evaluate(layer.get("zoom_s", 1), v), pan=pn, pz=pz)
             else:
-                surface = P.resize_and_crop(photo, (pw, ph), pan=pn)
+                surface = P.resize_and_crop(photo, (pw, ph), pan=pn, zoom=pz)
             if layer.get("at") is not None:
                 at = tuple(round(x) for x in pos(layer["at"]))
                 canvas.paste(surface.convert("RGBA") if canvas.mode == "RGBA" else surface, at)
@@ -599,13 +604,13 @@ def movable_units(layers):
     return units
 
 
-def _render_z(spec, brand, geo, photo, fx, logo, copy, extra, trace, transparent, move, pan, z):
+def _render_z(spec, brand, geo, photo, fx, logo, copy, extra, trace, transparent, move, pan, z, zoom=None):
     """Composite the movable elements in rank order over the base plate. Execution order
     stays the spec order (feedback vars like text_bottom keep working); only stacking changes."""
     layers, _ = _layers(spec, geo)
     units = movable_units(layers)
     skip = set().union(*units.values()) if units else set()
-    kw = dict(photo=photo, fx=fx, logo=logo, copy=copy, extra=extra, move=move, pan=pan)
+    kw = dict(photo=photo, fx=fx, logo=logo, copy=copy, extra=extra, move=move, pan=pan, zoom=zoom)
     bt = {}
     base = render(spec, brand, geo, trace=bt, transparent=transparent, skip=skip, **kw)
     canvas = base.convert("RGBA")

@@ -13,9 +13,9 @@ LANCZOS = Image.LANCZOS
 
 
 # ---------------------------------------------------------------- photo geometry
-def resize_and_crop(img, size, pan=(0, 0)):
+def resize_and_crop(img, size, pan=(0, 0), zoom=1.0):
     tw, th = size
-    ratio = max(tw / img.width, th / img.height)
+    ratio = max(tw / img.width, th / img.height) * max(1.0, zoom)
     nw, nh = round(img.width * ratio), round(img.height * ratio)
     img = img.resize((nw, nh), LANCZOS)
     left = _pan_origin((nw - tw) // 2, nw - tw, pan[0])
@@ -51,24 +51,40 @@ def subject_center(img):
     return 0.5 + (centroid - 0.5) * 0.6
 
 
-def crop(img, w, h, center, subject_at=0.5, y_bias=0.15, zoom=1.0, pan=(0, 0)):
-    """Cover w×h with the person at horizontal position subject_at; crops more below than above."""
+def crop(img, w, h, center, subject_at=0.5, y_bias=0.15, zoom=1.0, pan=(0, 0), pz=1.0):
+    """Cover w×h with the person at horizontal position subject_at; crops more below than above.
+    `pz` (editor photo zoom) tightens the crop window around its center, then pans it."""
     ratio = max(w / img.width, h / img.height) * max(1.0, zoom)
     sw, sh = round(img.width * ratio), round(img.height * ratio)
     scaled = img.resize((sw, sh), LANCZOS)
-    x0 = _pan_origin(max(0, min(round(center * sw - subject_at * w), sw - w)), sw - w, pan[0])
-    y0 = _pan_origin(round((sh - h) * y_bias), sh - h, pan[1])
+    x0 = max(0, min(round(center * sw - subject_at * w), sw - w))
+    y0 = round((sh - h) * y_bias)
+    if pz > 1:
+        cw, ch = w / pz, h / pz
+        x0 = _pan_origin(x0 + (w - cw) / 2, sw - cw, pan[0])
+        y0 = _pan_origin(y0 + (h - ch) / 2, sh - ch, pan[1])
+        return scaled.crop((round(x0), round(y0), round(x0 + cw), round(y0 + ch))).resize((w, h), LANCZOS)
+    x0 = _pan_origin(x0, sw - w, pan[0])
+    y0 = _pan_origin(y0, sh - h, pan[1])
     return scaled.crop((x0, y0, x0 + w, y0 + h))
 
 
-def closeup(img, w, h, fx, zoom, face_at=0.38, fx_at=0.5, face_y=0.27, pan=(0, 0)):
-    """w:h window with height zoom×photo height, subject at fx and at height face_at."""
+def closeup(img, w, h, fx, zoom, face_at=0.38, fx_at=0.5, face_y=0.27, pan=(0, 0), pz=1.0):
+    """w:h window with height zoom×photo height, subject at fx and at height face_at.
+    `pz` (editor photo zoom) tightens the window around its center, then pans it."""
     ch = img.height * zoom
     cw = ch * w / h
     if cw > img.width:
         cw, ch = img.width, img.width * h / w
-    x0 = _pan_origin(min(max(fx * img.width - fx_at * cw, 0), img.width - cw), img.width - cw, pan[0])
-    y0 = _pan_origin(min(max(face_y * img.height - face_at * ch, 0), img.height - ch), img.height - ch, pan[1])
+    x0 = min(max(fx * img.width - fx_at * cw, 0), img.width - cw)
+    y0 = min(max(face_y * img.height - face_at * ch, 0), img.height - ch)
+    if pz > 1:
+        cw2, ch2 = cw / pz, ch / pz
+        x0 += (cw - cw2) / 2
+        y0 += (ch - ch2) / 2
+        cw, ch = cw2, ch2
+    x0 = _pan_origin(x0, img.width - cw, pan[0])
+    y0 = _pan_origin(y0, img.height - ch, pan[1])
     return img.crop((round(x0), round(y0), round(x0 + cw), round(y0 + ch))).resize((w, h), LANCZOS)
 
 

@@ -457,6 +457,20 @@ class CloseupViewTest(unittest.TestCase):
         self.assertGreater(top[0], top[2])  # red half
         self.assertGreater(bottom[2], bottom[0])  # blue half
 
+    def test_closeup_zoom_tightens_window(self):
+        from PIL import Image
+        lay = campaign.piece_layout(self.root, self.pid)
+        ph = round(lay["h"] * 0.6)
+        pt = (lay["w"] // 2, ph - 3)
+        png = os.path.join(self.root, "out", "demo", self.pid + ".png")
+        camp = campaign.load_campaign(self.root)
+        base = Image.open(png).getpixel(pt)
+        self.assertGreater(base[2], base[0])  # blue bottom at zoom 1
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {1: 2.0})
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        tight = Image.open(png).getpixel(pt)
+        self.assertGreater(tight[0], tight[2])  # zoomed window stays in the red half
+
 
 class SaveRenderSplitTest(unittest.TestCase):
     """Save persists adjustments without touching the piece PNG; Render (piece_layout
@@ -573,6 +587,91 @@ class PanUnitKeyTest(unittest.TestCase):
         bottom = Image.open(png).getpixel(pt)
         self.assertGreater(top[0], top[2])  # red half
         self.assertGreater(bottom[2], bottom[0])  # blue half
+
+
+class ZoomTest(unittest.TestCase):
+    """Photo zoom shrinks the crop window around its center, persists clamped to
+    1..4 under the exposed unit key, and combines with pan in the final render."""
+
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="ck-zoom-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        os.makedirs(os.path.join(self.root, "assets"))
+        img = Image.new("RGB", (64, 64), (30, 30, 200))
+        for y in range(12, 52):
+            for x in range(12, 52):
+                img.putpixel((x, y), (200, 30, 30))
+        img.save(os.path.join(self.root, "assets", "a.png"))
+        spec = {"id": "demo", "needs_photo": True, "layers": [
+            {"op": "paper", "color": "paper"},
+            {"op": "photo", "size": ["w", "h*0.6"]},
+            {"op": "grade", "target": "photo", "vignette": 0, "grain": 0},
+            {"op": "paste", "at": [0, 0]},
+        ]}
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(spec, f)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump({**CAMPAIGN, "assets": {"default": "assets/a.png"}}, f)
+        c = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(c)
+        state = campaign.run(c, self.brand)
+        self.pid = state["pieces"][0]["id"]
+        self.png = os.path.join(self.root, "out", "demo", self.pid + ".png")
+
+    def _render(self, pan=None, zoom=None):
+        from PIL import Image
+        campaign.set_piece_move(self.root, self.pid, {}, pan or {}, {}, zoom or {})
+        camp = campaign.load_campaign(self.root)
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        return Image.open(self.png)
+
+    def test_zoom_persists_clamped_and_drops_unity(self):
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {3: 2.5})
+        style = campaign.load_style(self.root, "demo")
+        self.assertEqual(style["pieces"][self.pid]["zoom"], {3: 2.5})
+        ed = campaign.piece_editor(self.root, self.pid)
+        self.assertEqual(ed["zoom"], {3: 2.5})
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {3: 9})
+        style = campaign.load_style(self.root, "demo")
+        self.assertEqual(style["pieces"][self.pid]["zoom"], {3: 4.0})
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {3: 1.0})
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn("zoom", style.get("pieces", {}).get(self.pid, {}))
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {3: 0.4})
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn("zoom", style.get("pieces", {}).get(self.pid, {}))
+
+    def test_zoom_tightens_render_and_pan_still_works(self):
+        corner, center = (4, 4), None
+        lay = campaign.piece_layout(self.root, self.pid)
+        center = (lay["w"] // 2, round(lay["h"] * 0.6) // 2)
+        base = self._render()
+        self.assertGreater(base.getpixel(corner)[2], base.getpixel(corner)[0])  # blue edge
+        self.assertGreater(base.getpixel(center)[0], base.getpixel(center)[2])
+        zoomed = self._render(zoom={3: 2.0})
+        self.assertGreater(zoomed.getpixel(corner)[0], zoomed.getpixel(corner)[2])  # red now
+        self.assertGreater(zoomed.getpixel(center)[0], zoomed.getpixel(center)[2])
+        panned = self._render(pan={3: [0, -1]}, zoom={3: 2.0})
+        self.assertGreater(panned.getpixel(corner)[2], panned.getpixel(corner)[0])  # blue again
+        self.assertGreater(panned.getpixel(center)[2], panned.getpixel(center)[0])  # window slid up
+
+    def test_preview_key_changes_with_zoom(self):
+        a = campaign.piece_editor(self.root, self.pid, parts="preview")
+        b = campaign.piece_editor(self.root, self.pid, parts="preview", zoom={3: 2.0})
+        self.assertNotEqual(a["preview"], b["preview"])
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn("zoom", style.get("pieces", {}).get(self.pid, {}))  # preview never persists
+
+    def test_resize_and_crop_zoom_primitive(self):
+        from PIL import Image
+        from kit import primitives
+        img = Image.open(os.path.join(self.root, "assets", "a.png"))
+        wide = primitives.resize_and_crop(img, (64, 32))
+        tight = primitives.resize_and_crop(img, (64, 32), zoom=2.0)
+        self.assertGreater(wide.getpixel((2, 2))[2], wide.getpixel((2, 2))[0])
+        self.assertGreater(tight.getpixel((2, 2))[0], tight.getpixel((2, 2))[2])
 
 
 if __name__ == "__main__":
