@@ -24,10 +24,10 @@ DIRECTION_FILE = "direction.md"
 SLOTS = [
     {"key": "logo", "dir": "logo", "label": "Logo", "ext": IMG_EXT, "multiple": False,
      "required": True,
-     "hint": "PNG with transparent background, preferably. The proposed palette comes from it."},
+     "hint": "PNG or SVG with transparent background, preferably (SVG is converted to PNG on upload). The proposed palette comes from it."},
     {"key": "refs", "dir": "refs", "label": "Look references", "ext": IMG_EXT, "multiple": True,
      "required": False,
-     "hint": "2 to 6 images of ads/posts with the desired look. The agent views them and cross-references the briefing to write the art direction."},
+     "hint": "2 to 6 images (PNG, JPG or SVG) of ads/posts with the desired look. The agent views them and cross-references the briefing to write the art direction."},
     {"key": "brandbook", "dir": "brandbook", "label": "Brandbook (brand manual)",
      "ext": DOC_EXT + IMG_EXT, "multiple": True, "required": False,
      "hint": "Optional. PDF, images or docx with the brand rules (colors, typography, logo usage, voice). The agent reads them and follows them alongside the briefing and references."},

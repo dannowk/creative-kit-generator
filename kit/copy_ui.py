@@ -120,6 +120,7 @@ _WIZ_T = {
     "attach.toast": "File attached — saved in the folder for the agent.",
     "attach.text": "File attached and its content inserted into the field.",
     "attach.err": "Could not attach the file.",
+    "svgfail": "Could not read this SVG. Use a self-contained SVG (images and fonts embedded) or export it as PNG.",
     "save": "Save",
     "saved": "Briefing, examples and direction saved.",
     "mode.hint": "Visual mode is live — switching keeps everything you typed here",
@@ -240,7 +241,8 @@ for(const slot of ["briefing","examples"]){
 async function handleFiles(files,slot){
   slot=slot||pickSlot;
   let anyText=false,ok=0;
-  for(const f of files){
+  for(const f0 of files){
+    let f;try{f=await ckSvgToPng(f0);}catch(e){await tell(T["svgfail"]||T["attach.err"]);continue;}
     const r=await fetch("/attach?slot="+slot+"&name="+encodeURIComponent(f.name),
       {method:"POST",headers:{"Content-Type":"application/octet-stream"},body:f});
     if(!r.ok){await tell(T["attach.err"]+" ("+esc(f.name)+")");continue;}
@@ -367,6 +369,7 @@ _REV_T = {
     "adj.badtype": "References must be text/docs (md/txt/rtf/docx/csv/xlsx), images or a PDF.",
     "adj.refgone": "That reference is no longer attached.",
     "adj.failed": "The request failed — try again.",
+    "svgfail": "Could not read this SVG. Use a self-contained SVG (images and fonts embedded) or export it as PNG.",
 }
 
 
@@ -406,7 +409,7 @@ def review_page():
 <div><label class="stylelabel" for="adjnote">{t['adj.note']}</label>
 <textarea id="adjnote" class="stylenote" rows="2"></textarea></div>
 <div class="row"><button class="btn" onclick="adjPick()">{t['adj.attach']}</button>
-<input type="file" id="adjfile" multiple hidden accept="{','.join(copy.ADJUST_REF_EXT)}">
+<input type="file" id="adjfile" multiple hidden accept="{','.join(copy.ADJUST_REF_EXT)},.svg">
 <span class="meta">{t['adj.drophint']}</span></div>
 <div class="stylerefs" id="adjrefs"></div>
 <div class="row"><button class="btn primary" id="adjapply" onclick="applyAdjust()">{t['adj.apply']}</button>
@@ -658,7 +661,8 @@ function adjDrawRefs(refs){document.getElementById("adjrefs").innerHTML=(refs||[
 function adjPick(){document.getElementById("adjfile").click();}
 async function adjUpload(files){
   if(!adjConcept){await tell(T["adj.noconcept"]);return;}
-  for(const f of files){
+  for(const f0 of files){
+    let f;try{f=await ckSvgToPng(f0);}catch(e){await tell(T["svgfail"]||T["adj.failed"]);continue;}
     const {ok,j}=await pj("/adjust-ref?concept="+encodeURIComponent(adjConcept)+
       "&name="+encodeURIComponent(f.name),{method:"POST",body:f});
     if(!ok){await tell(j.error||T["adj.failed"]);continue;}

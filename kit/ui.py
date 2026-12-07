@@ -497,6 +497,30 @@ function confirmBox(msg){return new Promise(res=>{const d=document.getElementByI
 async function pj(url,opts){try{const r=await fetch(url,opts);let j={};
   try{j=await r.json();}catch(e){}
   return {ok:r.ok,j:j};}catch(e){return {ok:false,j:{}};}}
+async function ckSvgToPng(file){
+  if(!/\.svg$/i.test(file.name)&&file.type!=="image/svg+xml") return file;
+  const text=await file.text();
+  const doc=new DOMParser().parseFromString(text,"image/svg+xml");
+  if(doc.getElementsByTagName("parsererror").length) throw new Error("parse");
+  const svg=doc.documentElement;
+  let w=0,h=0;
+  const vb=(svg.getAttribute("viewBox")||"").trim().split(/[\s,]+/).map(Number);
+  if(vb.length===4&&vb[2]>0&&vb[3]>0){w=vb[2];h=vb[3];}
+  else{w=parseFloat(svg.getAttribute("width"))||0;h=parseFloat(svg.getAttribute("height"))||0;}
+  if(!w||!h){w=1024;h=1024;}
+  const scale=2048/Math.max(w,h);
+  const cw=Math.max(1,Math.round(w*scale)),ch=Math.max(1,Math.round(h*scale));
+  const url=URL.createObjectURL(new Blob([text],{type:"image/svg+xml"}));
+  let img;
+  try{img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error("load"));i.src=url;});}
+  finally{URL.revokeObjectURL(url);}
+  const c=document.createElement("canvas");c.width=cw;c.height=ch;
+  c.getContext("2d").drawImage(img,0,0,cw,ch);
+  let dataUrl;
+  try{dataUrl=c.toDataURL("image/png");}catch(e){throw new Error("tainted");}
+  const blob=await (await fetch(dataUrl)).blob();
+  return new File([blob],file.name.replace(/\.svg$/i,"")+".png",{type:"image/png"});
+}
 </script>
 """
 
@@ -639,7 +663,7 @@ def review_page():
 <div><label class="stylelabel" for="stylenote">{i18n.t('rv.stylenote')}</label>
 <textarea id="stylenote" class="stylenote" rows="2"></textarea></div>
 <div class="row"><button class="btn" onclick="pickRefs()">{i18n.t('rv.js.style.attach')}</button>
-<input type="file" id="reffile" multiple hidden accept=".png,.jpg,.jpeg,.webp,.gif,.pdf">
+<input type="file" id="reffile" multiple hidden accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.svg">
 <span class="meta">{i18n.t('rv.js.style.drophint')}</span></div>
 <div class="stylerefs" id="stylerefs"></div>
 <div class="row"><button class="btn primary" id="styleapply" onclick="applyStyle()">{i18n.t('rv.applystyle')}</button>
@@ -919,8 +943,9 @@ function pickRefs(){document.getElementById("reffile").click();}
 async function uploadRefs(files){
   if(!styleConcept){await tell(T["style.noconcept"]);return;}
   for(const f of files){
+    let g;try{g=await ckSvgToPng(f);}catch(e){await tell(T["svgfail"]||T.failed);continue;}
     const {ok,j}=await pj("/style-ref?concept="+encodeURIComponent(styleConcept)+
-      "&name="+encodeURIComponent(f.name),{method:"POST",body:f});
+      "&name="+encodeURIComponent(g.name),{method:"POST",body:g});
     if(!ok){await tell(j.error||T.failed);continue;}
     drawRefs(j.refs);
   }}
@@ -1815,7 +1840,7 @@ def onboard_page():
 <p class="desc"><b>{i18n.t('ob.p2.docs.title')}</b> — {i18n.t('ob.p2.docs.desc')}</p>
 <div class="dropzone" id="docsdrop">
 <label class="btn">{i18n.t('ob.p2.docs.upload')}<input type="file"
-  accept="{','.join(onboard.BRIEF_DOC_EXT)}" multiple hidden onchange="uploadDocs(this.files)"></label>
+  accept="{','.join(onboard.BRIEF_DOC_EXT)},.svg" multiple hidden onchange="uploadDocs(this.files)"></label>
 <span class="meta">{i18n.t('ob.p2.docs.drop')}</span>
 <span class="meta" id="docscount"></span></div>
 <ul class="files" id="docslist"></ul>
@@ -1870,7 +1895,7 @@ async function load(){
       <ul class="files">${s.files.map(f=>`<li><span>${esc(f.name)}</span><span class="row"><span class="meta">${fmt(f.size)}</span>
         <button class="btn docremove" title="${T["docs.remove"]}" onclick="removeSlotFile('${k}','${jsq(f.name)}')">✕</button></span></li>`).join("")||`<li><span class="meta">${T.empty}</span></li>`}</ul>
       <div class="row"><label class="btn">${T.add}<input type="file" ${s.multiple?"multiple":""}
-        accept="${s.ext.join(",")}" hidden onchange="upload('${k}',this.files)"></label>
+        accept="${s.ext.join(",")}${s.ext.includes(".png")?",.svg":""}" hidden onchange="upload('${k}',this.files)"></label>
       <span class="meta">${T.drag}</span></div>
     </div></div>`).join("");
   document.querySelectorAll(".slot").forEach(c=>{
@@ -1911,7 +1936,8 @@ async function saveFolder(){
 }
 async function upload(slot,files){
   for(const f of files){
-    const r=await fetch(`/upload?slot=${slot}&name=${encodeURIComponent(f.name)}`,{method:"POST",body:f});
+    let g;try{g=await ckSvgToPng(f);}catch(e){await tell(T["svgfail"]||T.failed);continue;}
+    const r=await fetch(`/upload?slot=${slot}&name=${encodeURIComponent(g.name)}`,{method:"POST",body:g});
     if(!r.ok) await tell((await r.json()).error);
   }
   await load();
@@ -1943,7 +1969,8 @@ async function uploadBrief(files){
 async function uploadDocs(files){
   let n=0;
   for(const f of files){
-    const r=await fetch(`/brief-docs?name=${encodeURIComponent(f.name)}`,{method:"POST",body:f});
+    let g;try{g=await ckSvgToPng(f);}catch(e){await tell(T["svgfail"]||T.failed);continue;}
+    const r=await fetch(`/brief-docs?name=${encodeURIComponent(g.name)}`,{method:"POST",body:g});
     if(!r.ok){await tell((await r.json()).error);continue;}
     n++;
   }
