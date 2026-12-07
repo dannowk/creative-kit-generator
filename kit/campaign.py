@@ -223,12 +223,12 @@ def _read_state(root):
         return json.load(f)
 
 
-def set_piece_move(root, piece_id, move, pan=None, z=None, zoom=None):
+def set_piece_move(root, piece_id, move, pan=None, z=None, zoom=None, size=None):
     """Persist per-piece element offsets (layer index -> [dx, dy]), photo internal pan
-    (layer index -> [fx, fy] in -1..1), photo zoom (layer index -> factor 1..4) and
-    stacking ranks (layer index -> int) from the layout editor. Empty maps clear the
-    override. Stored under pieces[pid] so the next render of that piece applies them;
-    the concept's other pieces are untouched."""
+    (layer index -> [fx, fy] in -1..1), photo zoom (layer index -> factor 1..4), element
+    resize (unit index -> factor 0.25..3) and stacking ranks (layer index -> int) from the
+    layout editor. Empty maps clear the override. Stored under pieces[pid] so the next
+    render of that piece applies them; the concept's other pieces are untouched."""
     piece = next((p for p in _read_state(root).get("pieces") or []
                   if p.get("id") == piece_id), None)
     if piece is None:
@@ -255,6 +255,12 @@ def set_piece_move(root, piece_id, move, pan=None, z=None, zoom=None):
         pm["zoom"] = zm
     else:
         pm.pop("zoom", None)
+    sz = {int(k): max(0.25, min(3.0, round(float(v), 3))) for k, v in (size or {}).items()
+          if abs(float(v) - 1) > 0.0005}
+    if sz:
+        pm["size"] = sz
+    else:
+        pm.pop("size", None)
     if not pm:
         style["pieces"].pop(piece_id, None)
     if not style.get("pieces"):
@@ -300,7 +306,7 @@ def piece_layout(root, piece_id, touch=False):
             "w": geo["w"], "h": geo["h"], "path": piece["path"],
             "elements": elements, "move": move,
             "pan": pstyle.get("pan") or {}, "z": pstyle.get("z") or {},
-            "zoom": pstyle.get("zoom") or {}}
+            "zoom": pstyle.get("zoom") or {}, "size": pstyle.get("size") or {}}
 
 
 PHOTO_EXT = (".png", ".jpg", ".jpeg", ".webp")
@@ -365,11 +371,11 @@ def piece_photos(root):
     return out
 
 
-def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None, zoom=None):
+def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None, zoom=None, size=None):
     """Layout-editor assets: a base plate without the movable layers, one transparent
     cutout per movable element at its original position, and the flattened preview with
     offsets applied. `parts="preview"` re-renders only the preview (cutouts don't depend
-    on offsets); `move`/`pan`/`z`/`zoom` override the saved overrides for an unsaved
+    on offsets); `move`/`pan`/`z`/`zoom`/`size` override the saved overrides for an unsaved
     preview. The photo `view` geometry is always at zoom 1 — the editor scales it live."""
     camp = load_campaign(root)
     brand = brand_for(camp)
@@ -398,6 +404,7 @@ def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None, zoom=
     saved_pan = pstyle.get("pan") or {}
     saved_z = pstyle.get("z") or {}
     saved_zoom = pstyle.get("zoom") or {}
+    saved_size = pstyle.get("size") or {}
     sp = _spec_path(camp, piece["concept"])
     st = style_path(root, piece["concept"])
     pp = ctx["photo_path"] or ""
@@ -413,18 +420,19 @@ def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None, zoom=
     else:
         shutil.rmtree(os.path.join(d, "zc"), ignore_errors=True)
         base = render.render(ctx["spec"], ctx["brand"], geo, skip=skip, pan=saved_pan,
-                             zoom=saved_zoom, **kw)
+                             zoom=saved_zoom, size=saved_size, **kw)
         base.save(os.path.join(d, "base.png"), "PNG")
         elements = []
         for e in movable:
             tr = {}
             img = render.render(ctx["spec"], ctx["brand"], geo, trace=tr,
-                                only=units[e["i"]], pan=saved_pan, zoom=saved_zoom, **kw)
+                                only=units[e["i"]], pan=saved_pan, zoom=saved_zoom,
+                                size=saved_size, **kw)
             img.save(os.path.join(d, f"el-{e['i']}.png"), "PNG")
             box = (tr.get("elements") or [e])[0]["box"]
             el = {"i": e["i"], "op": e["op"], "label": e["label"], "box": box}
             if e["op"] == "photo":
-                view = _photo_view(ctx, layers, units[e["i"]])
+                view = _photo_view(ctx, layers, units[e["i"]], saved_size.get(e["i"], 1))
                 if view:
                     el["slack"] = view["slack"]
                     el["view"] = view
@@ -438,14 +446,16 @@ def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None, zoom=
     eff_pan = saved_pan if pan is None else pan
     eff_z = saved_z if z is None else z
     eff_zoom = saved_zoom if zoom is None else zoom
-    key = hashlib.sha1(json.dumps([sig, eff_move, eff_pan, eff_z, eff_zoom],
+    eff_size = saved_size if size is None else size
+    key = hashlib.sha1(json.dumps([sig, eff_move, eff_pan, eff_z, eff_zoom, eff_size],
                                   sort_keys=True).encode()).hexdigest()[:16]
     zc = os.path.join(d, "zc")
     os.makedirs(zc, exist_ok=True)
     cp = os.path.join(zc, key + ".png")
     if not os.path.isfile(cp):
         prev = render.render(ctx["spec"], ctx["brand"], geo, move=eff_move,
-                             pan=eff_pan, z=eff_z or None, zoom=eff_zoom or None, **kw)
+                             pan=eff_pan, z=eff_z or None, zoom=eff_zoom or None,
+                             size=eff_size or None, **kw)
         prev.save(cp, "PNG")
     v = int(datetime.now(timezone.utc).timestamp() * 1000)
 
@@ -455,16 +465,17 @@ def piece_editor(root, piece_id, parts="all", move=None, pan=None, z=None, zoom=
     cur = pstyle.get("photo") or (os.path.relpath(pp, root).replace("\\", "/") if pp else "")
     return {"id": piece_id, "concept": piece["concept"], "format": piece["format"],
             "w": geo["w"], "h": geo["h"], "path": piece["path"], "move": pstyle.get("move") or {},
-            "pan": saved_pan, "z": saved_z, "zoom": saved_zoom,
+            "pan": saved_pan, "z": saved_z, "zoom": saved_zoom, "size": saved_size,
             "base": url("base.png"), "preview": url("zc/" + key + ".png"),
             "elements": [{**e, "src": url(f"el-{e['i']}.png")} for e in elements],
             "photos": piece_photos(root), "photo": cur,
             "photoOverride": pstyle.get("photo") or ""}
 
 
-def _photo_view(ctx, layers, unit):
+def _photo_view(ctx, layers, unit, f=1.0):
     """Crop geometry of the active photo of a unit, in frame pixels: the scaled source
-    size (full), the unpanned crop origin (org) and the pan slack per axis (slack)."""
+    size (full), the unpanned crop origin (org) and the pan slack per axis (slack).
+    `f` is the saved resize factor of the unit — the frame itself grows by it."""
     geo = ctx["geo"]
     brand = ctx["brand"]
     logo_w = logo_h = 0
@@ -490,7 +501,7 @@ def _photo_view(ctx, layers, unit):
         if lj.get("hide") is not None and render.evaluate(lj["hide"], v):
             continue
         size = lj.get("size") or [v["w"], v["h"]]
-        pw, ph = round(render.evaluate(size[0], v)), round(render.evaluate(size[1], v))
+        pw, ph = round(render.evaluate(size[0], v) * f), round(render.evaluate(size[1], v) * f)
         fit = lj.get("fit", "cover")
         if fit == "closeup":
             ch = img.height * lj.get("zoom", 0.74)
@@ -672,7 +683,8 @@ def run(campaign, brand=None, only_concepts=None, only_formats=None, limit=None,
                 img = render.render(spec, cb, geo, photo=r_photo, fx=r_fx, logo=logo,
                                     copy=merged, extra=extra, trace=trace,
                                     move=pstyle.get("move"), pan=pstyle.get("pan"),
-                                    z=pstyle.get("z"), zoom=pstyle.get("zoom"))
+                                    z=pstyle.get("z"), zoom=pstyle.get("zoom"),
+                                    size=pstyle.get("size"))
                 if traces is not None:
                     traces[name] = trace
                 if on_render is not None:

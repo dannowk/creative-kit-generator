@@ -165,6 +165,13 @@ dialog#zoom img{max-height:74vh}
 .lyhandle:active{cursor:grabbing}
 .lytag{position:absolute;top:-9px;left:-1px;font-size:9px;line-height:1.4;padding:0 4px;border-radius:4px;background:var(--accent);color:#fff;letter-spacing:.03em;text-transform:uppercase;pointer-events:none;opacity:0}
 .lyhandle:hover .lytag,.lyhandle.on .lytag{opacity:1}
+.lygrip{display:none;position:absolute;width:12px;height:12px;border-radius:3px;background:#fff;border:2px solid var(--accent);box-shadow:0 1px 3px rgba(10,30,60,.35);touch-action:none}
+.lyhandle.grips .lygrip{display:block}
+.lygrip[data-c="0"]{left:-7px;top:-7px;cursor:nwse-resize}
+.lygrip[data-c="1"]{right:-7px;top:-7px;cursor:nesw-resize}
+.lygrip[data-c="2"]{right:-7px;bottom:-7px;cursor:nwse-resize}
+.lygrip[data-c="3"]{left:-7px;bottom:-7px;cursor:nesw-resize}
+.lysbtn{flex:none;min-width:26px;padding:2px 6px;font-size:14px;line-height:1.2}
 .lyphotos{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 6px}
 .lyphoto{flex:0 0 auto;width:56px;height:56px;padding:0;border:2px solid var(--line);border-radius:9px;overflow:hidden;background:#fff;cursor:pointer;position:relative}
 .lyphoto img{width:100%;height:100%;object-fit:cover;display:block}
@@ -716,6 +723,13 @@ def review_page():
 <label class="lyaxis"><span class="lyaxisname">{i18n.t('rv.js.ed.pzoom')}</span> <input type="range" id="lypzoom" min="100" max="400" value="100" oninput="lyPhotoZoom(this.value)"></label>
 <span class="meta" id="lypzoomval">100%</span>
 </div>
+<div class="lyrow" id="lysizerow" hidden title="{i18n.t('rv.js.ed.sizehint')}">
+<label class="lyaxis"><span class="lyaxisname">{i18n.t('rv.js.ed.size')}</span>
+<button type="button" class="btn lysbtn" onclick="lyResizeStep(-5)" title="-5%">−</button>
+<input type="range" id="lysize" min="25" max="300" value="100" oninput="lyResize(this.value)">
+<button type="button" class="btn lysbtn" onclick="lyResizeStep(5)" title="+5%">+</button></label>
+<span class="meta" id="lysizeval">100%</span>
+</div>
 <label class="lychk"><input type="checkbox" id="lysnap" onchange="lyRender()"> {i18n.t('rv.js.ed.snap')}</label>
 <label class="lychk"><input type="checkbox" id="lygridchk" onchange="lyToggleGrid()"> {i18n.t('rv.js.ed.grid')}</label>
 <div class="lyrow lyzoomrow"><span class="meta">{i18n.t('rv.js.ed.zoom')}</span>
@@ -989,15 +1003,16 @@ async function regen(id){
   await load();
   notify(T.regentoast);
 }
-let lyId=null, lyData=null, lyMoves={}, lyPan={}, lyZ={}, lyPhotoZ={}, lyMode="frame", lySel=new Set(), lyPrimary=null, lyScale=1, lyZoomPct=100;
+let lyId=null, lyData=null, lyMoves={}, lyPan={}, lyZ={}, lyPhotoZ={}, lySize={}, lyMode="frame", lySel=new Set(), lyPrimary=null, lyScale=1, lyZoomPct=100;
 let lyFlat=true, lyPrevTimer=null, lyPrevSeq=0;
 let lyHist=[], lyFut=[], lyLastKey="", lyLastPush=0;
 let lyBaseSig="", lyPhotoPending=false;
-function lyState(){ return JSON.parse(JSON.stringify({move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ})); }
+function lyState(){ return JSON.parse(JSON.stringify({move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ,size:lySize})); }
 function lySig(){
   const s=o=>Object.keys(o).sort().map(k=>k+":"+(Array.isArray(o[k])?o[k].join(","):o[k])).join("|");
   const act=o=>{const c={};for(const k in o){const v=o[k];if(Array.isArray(v)?(v[0]!==0||v[1]!==0):v>1.0005)c[k]=v;}return c;};
-  return s(act(lyMoves))+"/"+s(act(lyPan))+"/"+s(lyZ)+"/"+s(act(lyPhotoZ));
+  const actS=o=>{const c={};for(const k in o){if(Math.abs(o[k]-1)>0.0005)c[k]=o[k];}return c;};
+  return s(act(lyMoves))+"/"+s(act(lyPan))+"/"+s(lyZ)+"/"+s(act(lyPhotoZ))+"/"+s(actS(lySize));
 }
 function lyDirty(){ return !!lyData && lySig()!==lyBaseSig; }
 function lyPush(key){
@@ -1007,7 +1022,7 @@ function lyPush(key){
   lyFut=[]; lyLastKey=key||""; lyLastPush=now; lyHistBtns();
 }
 function lyApplyState(s){
-  lyMoves=s.move; lyPan=s.pan; lyZ=s.z; lyPhotoZ=s.zoom||{};
+  lyMoves=s.move; lyPan=s.pan; lyZ=s.z; lyPhotoZ=s.zoom||{}; lySize=s.size||{};
   lyReorder(); lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview();
 }
 function lyUndo(){ if(!lyHist.length) return;
@@ -1019,7 +1034,7 @@ function lyHistBtns(){
   if(u) u.disabled=!lyHist.length; if(r) r.disabled=!lyFut.length;
 }
 async function openLayout(id){
-  lyId=id; lyData=null; lyMoves={}; lyPan={}; lyZ={}; lyPhotoZ={}; lyMode="frame"; lySel=new Set(); lyPrimary=null; lyZoomPct=100;
+  lyId=id; lyData=null; lyMoves={}; lyPan={}; lyZ={}; lyPhotoZ={}; lySize={}; lyMode="frame"; lySel=new Set(); lyPrimary=null; lyZoomPct=100;
   lyHist=[]; lyFut=[]; lyLastKey=""; lyHistBtns(); lyPhotoPending=false;
   document.getElementById("lyzoom").value=100; document.getElementById("lyzoomval").textContent="100%";
   document.getElementById("lymsg").textContent=T["ed.loading"];
@@ -1038,6 +1053,7 @@ function lyInit(d){
   lyPan={}; for(const k in (d.pan||{})) lyPan[k]=d.pan[k].slice();
   lyZ={}; for(const k in (d.z||{})) lyZ[k]=d.z[k];
   lyPhotoZ={}; for(const k in (d.zoom||{})) lyPhotoZ[k]=d.zoom[k];
+  lySize={}; for(const k in (d.size||{})) lySize[k]=d.size[k];
   lyBaseSig=lySig();
   lyHist=[]; lyFut=[]; lyLastKey=""; lyHistBtns();
   const els=lyOrder();
@@ -1092,6 +1108,9 @@ function lyZMove(i,dir){
   lyZ[a.i]=rb; lyZ[b.i]=ra;
   lyReorder(); lyLive(); lyZList(); lySchedulePreview();
 }
+function lySavedF(i){ return (lyData&&lyData.size&&lyData.size[i])||1; }
+function lyLiveF(i){ return lySize[i]!=null?lySize[i]:1; }
+function lyRatio(i){ return lyLiveF(i)/lySavedF(i); }
 function lyZoomSlack(e,z){
   if(!e) return [0,0];
   if(!e.view) return e.slack||[0,0];
@@ -1116,6 +1135,12 @@ function lyModeUI(){
   const pz=document.getElementById("lypzoom");
   pz.value=Math.round(z*100);
   document.getElementById("lypzoomval").textContent=Math.round(z*100)+"%";
+  document.getElementById("lysizerow").hidden=!e;
+  if(e){
+    const f=lyLiveF(e.i);
+    document.getElementById("lysize").value=Math.round(f*100);
+    document.getElementById("lysizeval").textContent=Math.round(f*100)+"%";
+  }
 }
 function lySetMode(m){ lyMode=m; lyModeUI(); lyCropUI(); if(m==="frame") lySchedulePreview(); }
 function lyCropEl(){
@@ -1133,11 +1158,13 @@ function lyCropUI(){
 }
 function lyCropPlace(){
   const e=lyCropEl(); if(!e) return;
-  const v=e.view, m=lyMoves[e.i]||[0,0], p=lyPan[e.i]||[0,0], z=lyPhotoZ[e.i]||1;
-  const bx=(e.box[0]+m[0])*lyScale, by=(e.box[1]+m[1])*lyScale;
-  const bw=(e.box[2]-e.box[0])*lyScale, bh=(e.box[3]-e.box[1])*lyScale;
-  const fw=v.full[0]*z*lyScale, fh=v.full[1]*z*lyScale;
-  const orgx=v.org[0]*z*lyScale+bw*(z-1)/2, orgy=v.org[1]*z*lyScale+bh*(z-1)/2;
+  const v=e.view, m=lyMoves[e.i]||[0,0], p=lyPan[e.i]||[0,0], z=lyPhotoZ[e.i]||1, r=lyRatio(e.i);
+  const cx=(e.box[0]+e.box[2])/2, cy=(e.box[1]+e.box[3])/2;
+  const bw0=(e.box[2]-e.box[0])*r, bh0=(e.box[3]-e.box[1])*r;
+  const bx=(cx-bw0/2+m[0])*lyScale, by=(cy-bh0/2+m[1])*lyScale;
+  const bw=bw0*lyScale, bh=bh0*lyScale;
+  const fw=v.full[0]*z*r*lyScale, fh=v.full[1]*z*r*lyScale;
+  const orgx=v.org[0]*z*r*lyScale+bw*(z-1)/2, orgy=v.org[1]*z*r*lyScale+bh*(z-1)/2;
   const slx=Math.max(0,fw-bw), sly=Math.max(0,fh-bh);
   const ox=Math.max(0,Math.min(slx,orgx+p[0]*slx/2));
   const oy=Math.max(0,Math.min(sly,orgy+p[1]*sly/2));
@@ -1154,6 +1181,37 @@ function lyPhotoZoom(v){ if(lyPrimary==null)return;
   lyPush("pzoom"+lyPrimary);
   lyPhotoZ[lyPrimary]=Math.max(1,Math.min(4,(parseFloat(v)||100)/100));
   lyModeUI(); lyCropPlace(); lySchedulePreview();
+}
+function lyResize(v){ if(lyPrimary==null||!lySel.size)return;
+  lyPush("size"+lyPrimary);
+  const f=Math.max(0.25,Math.min(3,(parseFloat(v)||100)/100));
+  lySel.forEach(i=>{lySize[i]=Math.round(f*1000)/1000;});
+  lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview();
+}
+function lyResizeStep(d){ if(lyPrimary==null)return;
+  lyResize(Math.round(lyLiveF(lyPrimary)*100)+d);
+}
+function lyResizeDrag(ev,i){
+  ev.preventDefault(); ev.stopPropagation();
+  i=String(i);
+  const g=ev.currentTarget; try{g.setPointerCapture(ev.pointerId);}catch(e){}
+  const b=lyBox(i); if(!b) return;
+  const r=document.getElementById("lycanvas").getBoundingClientRect();
+  const cx=r.left+b.x+b.w/2, cy=r.top+b.y+b.h/2;
+  const d0=Math.max(4,Math.hypot(ev.clientX-cx,ev.clientY-cy));
+  const f0=lyLiveF(i);
+  lySel=new Set([i]); lyPrimary=i; lySyncInputs();
+  let pushed=false;
+  const move=e=>{
+    const d=Math.hypot(e.clientX-cx,e.clientY-cy);
+    if(!pushed&&Math.abs(d-d0)>1){ lyPush("size"+i); pushed=true; }
+    if(!pushed) return;
+    lySize[i]=Math.round(Math.max(0.25,Math.min(3,f0*d/d0))*1000)/1000;
+    lyLive(); lyPlace(); lyModeUI();
+  };
+  const up=()=>{ g.removeEventListener("pointermove",move); g.removeEventListener("pointerup",up);
+    g.removeEventListener("pointercancel",up); lyPreview(); };
+  g.addEventListener("pointermove",move); g.addEventListener("pointerup",up); g.addEventListener("pointercancel",up);
 }
 function lyPanAxis(a,v){ if(lyPrimary==null)return;
   const e=(lyData.elements||[]).find(x=>String(x.i)===String(lyPrimary));
@@ -1211,6 +1269,8 @@ function lyRender(){
     const h=document.createElement("div");
     h.className="lyhandle"; h.dataset.i=e.i;
     h.innerHTML=`<span class="lytag">${esc(e.op)}</span>`;
+    for(let c=0;c<4;c++){const g=document.createElement("span"); g.className="lygrip"; g.dataset.c=c;
+      g.addEventListener("pointerdown",ev=>lyResizeDrag(ev,e.i)); h.appendChild(g);}
     h.addEventListener("pointerdown",ev=>{ev.stopPropagation(); lyDrag(ev,e.i);});
     box.appendChild(h);
   });
@@ -1218,18 +1278,23 @@ function lyRender(){
 }
 function lyBox(i){
   const e=(lyData.elements||[]).find(x=>String(x.i)===String(i)); if(!e) return null;
-  const m=lyMoves[i]||[0,0];
-  return {x:(e.box[0]+m[0])*lyScale, y:(e.box[1]+m[1])*lyScale,
-          w:(e.box[2]-e.box[0])*lyScale, h:(e.box[3]-e.box[1])*lyScale};
+  const m=lyMoves[i]||[0,0], r=lyRatio(i);
+  const cx=(e.box[0]+e.box[2])/2, cy=(e.box[1]+e.box[3])/2;
+  const w=(e.box[2]-e.box[0])*r, h=(e.box[3]-e.box[1])*r;
+  return {x:(cx-w/2+m[0])*lyScale, y:(cy-h/2+m[1])*lyScale, w:w*lyScale, h:h*lyScale};
 }
 function lyPlace(){
   const cv=document.getElementById("lycanvas");
   (lyData.elements||[]).forEach(e=>{
     const b=lyBox(e.i); if(!b) return;
     const im=document.querySelector('#lyels .lyel[data-i="'+e.i+'"]');
-    if(im){const m=lyMoves[e.i]||[0,0];
+    if(im){const m=lyMoves[e.i]||[0,0], r=lyRatio(e.i);
       im.style.left=Math.round(m[0]*lyScale)+"px"; im.style.top=Math.round(m[1]*lyScale)+"px";
-      im.style.width=cv.style.width; im.style.height=cv.style.height;}
+      im.style.width=cv.style.width; im.style.height=cv.style.height;
+      if(r!==1){
+        im.style.transformOrigin=((e.box[0]+e.box[2])/2/lyData.w*100)+"% "+((e.box[1]+e.box[3])/2/lyData.h*100)+"%";
+        im.style.transform="scale("+r+")";
+      } else { im.style.transform=""; }}
     const h=document.querySelector('#lyhandles .lyhandle[data-i="'+e.i+'"]');
     if(h){h.style.left=Math.round(b.x)+"px"; h.style.top=Math.round(b.y)+"px";
       h.style.width=Math.max(18,Math.round(b.w))+"px"; h.style.height=Math.max(18,Math.round(b.h))+"px";}
@@ -1241,8 +1306,9 @@ function lySyncInputs(){
   document.getElementById("lyx").value=m[0]; document.getElementById("lyy").value=m[1];
   document.getElementById("lyselect").value=lyPrimary==null?"":lyPrimary;
   document.getElementById("lyselcount").textContent=lySel.size>1?fill(T["ed.selected"],{n:lySel.size}):"";
-  document.querySelectorAll("#lyhandles .lyhandle").forEach(h=>
-    h.classList.toggle("on",lySel.has(h.dataset.i)));
+  document.querySelectorAll("#lyhandles .lyhandle").forEach(h=>{
+    h.classList.toggle("on",lySel.has(h.dataset.i));
+    h.classList.toggle("grips",lySel.size===1&&lySel.has(h.dataset.i));});
   lyModeUI(); lyZList(); lyCropUI();
 }
 function lyPick(i){ lySel=new Set(i===""?[]:[String(i)]); lyPrimary=i===""?null:String(i); lySyncInputs(); }
@@ -1260,9 +1326,9 @@ function lyNudge(a,d){ if(lyPrimary==null)return;
   }
   lySel.forEach(i=>{const m=(lyMoves[i]||[0,0]).slice(); m[a]+=delta; lyMoves[i]=m;});
   lyLive(); lyPlace(); lySyncInputs(); lySchedulePreview(); }
-function lyResetOne(){ lyPush("reset1"); lySel.forEach(i=>{lyMoves[i]=[0,0]; lyPan[i]=[0,0]; lyPhotoZ[i]=1;});
+function lyResetOne(){ lyPush("reset1"); lySel.forEach(i=>{lyMoves[i]=[0,0]; lyPan[i]=[0,0]; lyPhotoZ[i]=1; lySize[i]=1;});
   lyLive(); lyPlace(); lyModeUI(); lyCropPlace(); lySyncInputs(); lySchedulePreview(); }
-function lyResetAll(){ lyPush("resetall"); lyMoves={}; lyPan={}; lyZ={}; lyPhotoZ={};
+function lyResetAll(){ lyPush("resetall"); lyMoves={}; lyPan={}; lyZ={}; lyPhotoZ={}; lySize={};
   lyReorder(); lyLive(); lyPlace(); lyModeUI(); lyCropPlace(); lySyncInputs(); lySchedulePreview(); }
 function lyZoom(v){ lyZoomPct=parseInt(v,10)||100; document.getElementById("lyzoomval").textContent=lyZoomPct+"%"; lyRender(); }
 function lyToggleGrid(){ document.getElementById("lygrid").hidden=!document.getElementById("lygridchk").checked; }
@@ -1311,7 +1377,7 @@ function lyDrag(ev,i){
   else { if(!lySel.has(i)) lySel=new Set([i]); lyPrimary=i; }
   lySyncInputs();
   if(lyMode==="inside"&&el&&el.op==="photo"&&lySel.size===1){
-    const sl=lyZoomSlack(el,lyPhotoZ[i]||1);
+    const sl=lyZoomSlack(el,lyPhotoZ[i]||1).map(s=>s*lyRatio(i));
     const base=(lyPan[i]||[0,0]).slice();
     let pushed=false;
     const move=e=>{
@@ -1388,7 +1454,7 @@ function lySchedulePreview(){ clearTimeout(lyPrevTimer); lyPrevTimer=setTimeout(
 async function lyPreview(){
   if(!lyId||!lyData) return;
   const seq=++lyPrevSeq;
-  const {ok,j}=await pj("/piece-preview",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ})});
+  const {ok,j}=await pj("/piece-preview",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ,size:lySize})});
   if(!ok||seq!==lyPrevSeq) return;
   const flat=document.getElementById("lyimg");
   flat.onload=()=>{ if(seq!==lyPrevSeq) return; lyFlat=true; lyApplyMode();
@@ -1399,7 +1465,7 @@ async function lySave(){
   if(!lyId) return false;
   const btn=document.getElementById("lysave"); btn.disabled=true;
   document.getElementById("lymsg").textContent=T["ed.saving"];
-  const {ok,j}=await pj("/piece-move",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ})});
+  const {ok,j}=await pj("/piece-move",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ,size:lySize})});
   const has=!!(lyData&&lyData.elements.length); btn.disabled=!has;
   if(!ok){document.getElementById("lymsg").textContent=j.error||T["ed.failed"];return false;}
   lyInit(j); document.getElementById("lymsg").textContent=T["ed.saved"];
@@ -1410,7 +1476,7 @@ async function lyRenderPiece(){
   const b=document.getElementById("lyrender"), s=document.getElementById("lysave");
   b.disabled=true; s.disabled=true;
   document.getElementById("lymsg").textContent=T["ed.rendering"];
-  const {ok,j}=await pj("/piece-render",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ})});
+  const {ok,j}=await pj("/piece-render",{method:"POST",body:JSON.stringify({id:lyId,move:lyMoves,pan:lyPan,z:lyZ,zoom:lyPhotoZ,size:lySize})});
   const has=!!(lyData&&lyData.elements.length); b.disabled=!has; s.disabled=!has;
   if(!ok){document.getElementById("lymsg").textContent=j.error||T["ed.failed"];return false;}
   lyPhotoPending=false;
@@ -2352,7 +2418,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path in ("/piece-layout", "/piece-move", "/piece-render",
                            "/piece-preview", "/piece-photo"):
             pid = payload.get("id", "")
-            move = pan = z = zoom = None
+            move = pan = z = zoom = size = None
             if self.path in ("/piece-move", "/piece-render", "/piece-preview"):
                 raw = payload.get("move") or {}
                 if not isinstance(raw, dict):
@@ -2367,24 +2433,28 @@ class Handler(BaseHTTPRequestHandler):
                 rawp = payload.get("pan") or {}
                 rawz = payload.get("z") or {}
                 rawzm = payload.get("zoom") or {}
-                if not isinstance(rawp, dict) or not isinstance(rawz, dict) or not isinstance(rawzm, dict):
+                rawsz = payload.get("size") or {}
+                if not isinstance(rawp, dict) or not isinstance(rawz, dict) \
+                        or not isinstance(rawzm, dict) or not isinstance(rawsz, dict):
                     return self._send(400, {"error": "bad pan/z"})
                 try:
                     pan = {int(k): [float(v[0]), float(v[1])] for k, v in rawp.items()
                            if isinstance(v, (list, tuple)) and len(v) == 2}
                     z = {int(k): int(v) for k, v in rawz.items()}
                     zoom = {int(k): float(v) for k, v in rawzm.items()}
-                    if len(pan) != len(rawp) or len(z) != len(rawz) or len(zoom) != len(rawzm):
+                    size = {int(k): float(v) for k, v in rawsz.items()}
+                    if len(pan) != len(rawp) or len(z) != len(rawz) \
+                            or len(zoom) != len(rawzm) or len(size) != len(rawsz):
                         raise ValueError
                 except (ValueError, TypeError):
                     return self._send(400, {"error": "bad pan/z"})
             try:
                 with _STATE_LOCK:
                     if self.path == "/piece-move":
-                        campaign.set_piece_move(self.root, pid, move, pan, z, zoom)
+                        campaign.set_piece_move(self.root, pid, move, pan, z, zoom, size)
                         out = campaign.piece_editor(self.root, pid, parts="preview")
                     elif self.path == "/piece-render":
-                        campaign.set_piece_move(self.root, pid, move, pan, z, zoom)
+                        campaign.set_piece_move(self.root, pid, move, pan, z, zoom, size)
                         campaign.piece_layout(self.root, pid, touch=True)
                         out = campaign.piece_editor(self.root, pid, parts="preview")
                     elif self.path == "/piece-photo":
@@ -2392,7 +2462,8 @@ class Handler(BaseHTTPRequestHandler):
                         out = campaign.piece_editor(self.root, pid)
                     elif self.path == "/piece-preview":
                         out = campaign.piece_editor(self.root, pid, parts="preview",
-                                                    move=move, pan=pan, z=z, zoom=zoom)
+                                                    move=move, pan=pan, z=z, zoom=zoom,
+                                                    size=size)
                     else:
                         out = campaign.piece_editor(self.root, pid)
             except ValueError:

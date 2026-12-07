@@ -674,5 +674,99 @@ class ZoomTest(unittest.TestCase):
         self.assertGreater(tight.getpixel((2, 2))[0], tight.getpixel((2, 2))[2])
 
 
+class SizeTest(unittest.TestCase):
+    """Per-unit resize scales the element around its own center, persists clamped to
+    0.25..3 under the exposed unit key, and reaches the final render and crop view."""
+
+    def setUp(self):
+        from PIL import Image
+        self.root = tempfile.mkdtemp(prefix="ck-size-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "templates"))
+        os.makedirs(os.path.join(self.root, "assets"))
+        img = Image.new("RGB", (64, 64), (30, 30, 200))
+        for y in range(12, 52):
+            for x in range(12, 52):
+                img.putpixel((x, y), (200, 30, 30))
+        img.save(os.path.join(self.root, "assets", "a.png"))
+        spec = {"id": "demo", "needs_photo": True, "layers": [
+            {"op": "paper", "color": "paper"},
+            {"op": "photo", "size": ["w", "h*0.6"]},
+            {"op": "grade", "target": "photo", "vignette": 0, "grain": 0},
+            {"op": "paste", "at": [0, 0]},
+        ]}
+        with open(os.path.join(self.root, "templates", "demo.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(spec, f)
+        with open(os.path.join(self.root, "campaign.json"), "w", encoding="utf-8") as f:
+            json.dump({**CAMPAIGN, "assets": {"default": "assets/a.png"}}, f)
+        c = campaign.load_campaign(self.root)
+        self.brand = campaign.brand_for(c)
+        state = campaign.run(c, self.brand)
+        self.pid = state["pieces"][0]["id"]
+        self.png = os.path.join(self.root, "out", "demo", self.pid + ".png")
+
+    def _render(self, size=None, move=None):
+        from PIL import Image
+        campaign.set_piece_move(self.root, self.pid, move or {}, {}, {}, {}, size or {})
+        camp = campaign.load_campaign(self.root)
+        campaign.run(camp, self.brand, only_ids=[self.pid])
+        return Image.open(self.png)
+
+    def _photo_el(self, ed):
+        return next(e for e in ed["elements"] if e["op"] == "photo")
+
+    def test_size_persists_clamped_and_drops_unity(self):
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {}, {3: 2.5})
+        style = campaign.load_style(self.root, "demo")
+        self.assertEqual(style["pieces"][self.pid]["size"], {3: 2.5})
+        ed = campaign.piece_editor(self.root, self.pid)
+        self.assertEqual(ed["size"], {3: 2.5})
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {}, {3: 9})
+        style = campaign.load_style(self.root, "demo")
+        self.assertEqual(style["pieces"][self.pid]["size"], {3: 3.0})
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {}, {3: 0.01})
+        style = campaign.load_style(self.root, "demo")
+        self.assertEqual(style["pieces"][self.pid]["size"], {3: 0.25})
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {}, {3: 1.0})
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn("size", style.get("pieces", {}).get(self.pid, {}))
+
+    def test_size_scales_box_around_center(self):
+        plain = self._photo_el(campaign.piece_editor(self.root, self.pid))
+        campaign.set_piece_move(self.root, self.pid, {}, {}, {}, {}, {3: 2.0})
+        big = self._photo_el(campaign.piece_editor(self.root, self.pid))
+        pb, bb = plain["box"], big["box"]
+        self.assertAlmostEqual(bb[2] - bb[0], (pb[2] - pb[0]) * 2, delta=2)
+        self.assertAlmostEqual(bb[3] - bb[1], (pb[3] - pb[1]) * 2, delta=2)
+        self.assertAlmostEqual((bb[0] + bb[2]) / 2, (pb[0] + pb[2]) / 2, delta=1)
+        self.assertAlmostEqual((bb[1] + bb[3]) / 2, (pb[1] + pb[3]) / 2, delta=1)
+        pv, bv = plain["view"], big["view"]
+        self.assertAlmostEqual(bv["full"][0], pv["full"][0] * 2, delta=2)
+        self.assertAlmostEqual(bv["full"][1], pv["full"][1] * 2, delta=2)
+
+    def test_size_reaches_final_render(self):
+        lay = campaign.piece_layout(self.root, self.pid)
+        corner, paper_at = (4, 4), (4, lay["h"] - 4)
+        base = self._render()
+        self.assertGreater(base.getpixel(corner)[2], base.getpixel(corner)[0])  # blue edge
+        small = self._render(size={3: 0.5})
+        self.assertLess(max(abs(a - b) for a, b in
+                            zip(small.getpixel(corner), base.getpixel(paper_at))), 8)
+        cx, cy = lay["w"] // 2, round(lay["h"] * 0.6) // 2
+        self.assertGreater(small.getpixel((cx, cy))[0], small.getpixel((cx, cy))[2])
+        shifted = self._render(size={3: 0.5}, move={3: [40, 0]})
+        self.assertGreater(shifted.getpixel((cx + 40, cy))[0], shifted.getpixel((cx + 40, cy))[2])
+        outside = cx + 40 - lay["w"] // 4 - 10
+        self.assertLess(max(abs(a - b) for a, b in
+                            zip(shifted.getpixel((outside, cy)), base.getpixel(paper_at))), 8)
+
+    def test_preview_key_changes_with_size(self):
+        a = campaign.piece_editor(self.root, self.pid, parts="preview")
+        b = campaign.piece_editor(self.root, self.pid, parts="preview", size={3: 2.0})
+        self.assertNotEqual(a["preview"], b["preview"])
+        style = campaign.load_style(self.root, "demo")
+        self.assertNotIn("size", style.get("pieces", {}).get(self.pid, {}))
+
+
 if __name__ == "__main__":
     unittest.main()

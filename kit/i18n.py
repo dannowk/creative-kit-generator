@@ -212,6 +212,8 @@ _CATALOG = {
     "rv.js.ed.grid": "Show grid",
     "rv.js.ed.zoom": "Zoom",
     "rv.js.ed.pzoom": "Photo zoom",
+    "rv.js.ed.size": "Size",
+    "rv.js.ed.sizehint": "Drag a corner grip or use the slider to resize the selection.",
     "rv.js.ed.resetone": "Reset selected",
     "rv.js.ed.resetall": "Reset all",
     "rv.js.ed.save": "Save adjustments",

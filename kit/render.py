@@ -105,7 +105,8 @@ def _ref(value, ctx):
 
 
 def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=None, trace=None,
-           transparent=False, move=None, only=None, skip=None, pan=None, z=None, zoom=None):
+           transparent=False, move=None, only=None, skip=None, pan=None, z=None, zoom=None,
+           size=None):
     """Render one piece. `photo` is the already-opened image; `fx` the subject center (0..1).
 
     If `trace` is a dict, it receives the face box and the rectangles of each element —
@@ -123,17 +124,32 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
     `pan` maps a photo layer index (or the editor's exposed unit index) to an (fx, fy)
     fraction (-1..1) shifting the crop window inside the frame — moving the image, not
     the frame. `zoom` maps the same indices to a photo zoom factor (>=1) tightening the
-    crop around its center. `z` maps a movable layer index to a
+    crop around its center. `size` maps a movable unit index to a resize factor (0.25..3)
+    scaling the whole unit around its box center; the unit is re-rendered at supersampled
+    resolution so upscaled text and logos stay vector-crisp. `z` maps a movable layer index to a
     stacking rank: elements composite in rank order over the base plate (front/back control).
     """
     copy = copy or {}
     move = move or {}
     pan = pan or {}
     zoom = zoom or {}
+    size = size or {}
     trace = trace if trace is not None else {}
-    if z:
+    if (z or size) and only is None and skip is None:
         return _render_z(spec, brand, geo, photo, fx, logo, copy, extra, trace,
-                         transparent, move, pan, z, zoom)
+                         transparent, move, pan, z, zoom, size)
+    solo = only is not None
+    solo_f = solo_k = 1.0
+    if solo and size:
+        for key, unit in movable_units(_layers(spec, geo)[0]).items():
+            if set(only) == set(unit) and key in size:
+                solo_f = max(0.25, min(3.0, float(size[key])))
+        solo_k = max(1.0, solo_f)
+    if solo_k != 1:
+        geo = {**geo, "w": round(geo["w"] * solo_k), "h": round(geo["h"] * solo_k),
+               "scale": geo["scale"] * solo_k, "m": geo["m"] * solo_k,
+               "top": geo["top"] * solo_k, "bottom": geo["bottom"] * solo_k}
+        move = {i: (d[0] * solo_k, d[1] * solo_k) for i, d in move.items()}
     trace = trace if trace is not None else {}
     trace.setdefault("elements", [])
     ctx = {"copy": copy, **(extra or {})}
@@ -568,6 +584,25 @@ def render(spec, brand, geo, photo=None, fx=0.5, logo=None, copy=None, extra=Non
         if discard:
             canvas, trace = saved_canvas, saved_trace
 
+    if solo and solo_f != 1:
+        els = trace.get("elements") or []
+        if els:
+            cx = (min(e["box"][0] for e in els) + max(e["box"][2] for e in els)) / 2 / solo_k
+            cy = (min(e["box"][1] for e in els) + max(e["box"][3] for e in els)) / 2 / solo_k
+            scaled = canvas.resize((max(1, round(canvas.width * solo_f / solo_k)),
+                                    max(1, round(canvas.height * solo_f / solo_k))), P.LANCZOS)
+            out = Image.new("RGBA", (round(w / solo_k), round(h / solo_k)), (0, 0, 0, 0))
+            out.paste(scaled, (round((1 - solo_f) * cx), round((1 - solo_f) * cy)), scaled)
+            canvas = out
+
+            def rb(b):
+                return (cx + solo_f * (b[0] / solo_k - cx), cy + solo_f * (b[1] / solo_k - cy),
+                        cx + solo_f * (b[2] / solo_k - cx), cy + solo_f * (b[3] / solo_k - cy))
+            for e in els:
+                e["box"] = rb(e["box"])
+            for k in ("face_box", "photo_rect"):
+                if trace.get(k):
+                    trace[k] = rb(trace[k])
     return canvas.convert("RGBA") if (transparent or solo) else canvas.convert("RGB")
 
 
@@ -604,13 +639,15 @@ def movable_units(layers):
     return units
 
 
-def _render_z(spec, brand, geo, photo, fx, logo, copy, extra, trace, transparent, move, pan, z, zoom=None):
+def _render_z(spec, brand, geo, photo, fx, logo, copy, extra, trace, transparent, move, pan, z, zoom=None, size=None):
     """Composite the movable elements in rank order over the base plate. Execution order
     stays the spec order (feedback vars like text_bottom keep working); only stacking changes."""
     layers, _ = _layers(spec, geo)
     units = movable_units(layers)
+    z = z or {}
     skip = set().union(*units.values()) if units else set()
-    kw = dict(photo=photo, fx=fx, logo=logo, copy=copy, extra=extra, move=move, pan=pan, zoom=zoom)
+    kw = dict(photo=photo, fx=fx, logo=logo, copy=copy, extra=extra, move=move, pan=pan,
+              zoom=zoom, size=size)
     bt = {}
     base = render(spec, brand, geo, trace=bt, transparent=transparent, skip=skip, **kw)
     canvas = base.convert("RGBA")
