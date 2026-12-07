@@ -1,8 +1,10 @@
-"""Magnific via MCP: the transport is the agent, not Python.
+"""AI creation via MCP: the transport is the agent, not Python.
 
 Python prepares the jobs (image and video) and collects what the agent downloaded; the
 MCP tool call happens in the agent, which is the one holding the connection (per install).
-The cost notice runs beforehand, with the credit/unit the agent confirmed in the plan.
+Any AI-creation MCP the agent has installed works — the contract is the dropped files, not
+a specific platform. The cost notice runs beforehand, with the credit/unit the agent
+confirmed in the plan.
 """
 
 import glob
@@ -22,8 +24,8 @@ class MagnificMCP(Provider):
         self.credits_per_video = credits_per_video
 
     def note(self):
-        return ("the agent calls the Magnific MCP tool (image or video) and drops the "
-                f"files in {self.drop_dir} with the job prefix")
+        return ("the agent calls the AI-creation MCP tool installed for this session "
+                f"(image or video) and drops the files in {self.drop_dir} with the job prefix")
 
     def prepare(self, jobs, campaign_root):
         path = os.path.join(campaign_root, "assets", "jobs.json")
